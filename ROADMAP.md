@@ -32,6 +32,35 @@ Developed in github.com/quebracho-digital/x402, which feeds
 - [ ] PHPStan level 8 (29 findings today, the library is at level 6), then typed shapes for requirement, payment and receipt.
 - [ ] `HttpFacilitator::checkSettle` and `Budget::reclaim` still read EIP-3009 fields themselves; route them through the scheme once it can be tested against a live facilitator.
 - [ ] Casper offers in the paying clients: `CasperExact` implements `VetsOffers` (#5).
+- [ ] A replayed answer carries only an allowlist of headers: `Sale::capture`
+  keeps every header today and `Settlement::restore` sends them back, so a
+  `Set-Cookie` or `Authorization` of the first delivery reaches whoever replays
+  the payment. Also skip answers with `Content-Encoding`, `Vary` or ranges.
+- [ ] Bind a stored state to the method and resource too, not only to the offer
+  (`Sale::purchaseFingerprint`): two routes with the same offer share a state.
+
+From [sandermuller/php-x402](https://github.com/SanderMuller/php-x402) 0.8.0,
+compared on 2026-11-26:
+
+- [ ] Buyer wallets that keep the key out of PHP: a KMS signer (AWS KMS: DER to
+  r,s, low-s, recovering `v`) and HD wallets (BIP-32).
+- [ ] `upto` scheme and Permit2, for amounts known after the work and tokens
+  without EIP-3009. `upto` only pays off if it settles after the handler (job
+  mode), not before it as there.
+- [ ] Contract signatures: ERC-6492 and smart wallets (EIP-1271).
+- [ ] A per-request "charge or not" predicate beside `$price`; it must fail
+  closed (there, `shouldEnforce` serves free when it says no).
+- [ ] Facilitators that settle asynchronously: answer `202` with an id to poll
+  instead of `409 settlement_pending`; a settle result cannot be both a success
+  and pending.
+- [ ] One enum of error reasons, for the generic rejection code above.
+- [ ] Facilitator discovery (Bazaar `/discovery/resources`) for the buyer.
+- [ ] A `bin/x402 decode` CLI for the three headers.
+- [ ] `MockFacilitator` able to refuse, leave pending and fail, as their
+  `FakeFacilitator` does; a builder for `PAYMENT-REQUIRED` in tests.
+- [ ] Optional `ext-secp256k1` fast path for signature recovery.
+- [ ] Check that `PriceList` fails closed on a PCRE error, and that a listener
+  throwing on an error path never hides the original exception.
 
 ## Notes
 
