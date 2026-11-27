@@ -71,6 +71,8 @@ final class TokenBlacklist
         'eip155:10|0x0b2c639c533813f4aa9d7837caf62653d097ff85' => 'isBlacklisted',
         'eip155:42161|0xaf88d065e77c8cc2239327c5edb3a432268e5831' => 'isBlacklisted',
         'eip155:5042|0x3600000000000000000000000000000000000000' => 'isBlacklisted',
+        // Circle's EURC on Arc mainnet (verified on chain 2026-11-27: isBlacklisted answers; see Networks::EXTRA_TOKENS).
+        'eip155:5042|0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1' => 'isBlacklisted',
     ];
 
     /**
