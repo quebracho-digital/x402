@@ -300,6 +300,13 @@ final class ReplaySafetyTest extends TestCase
         self::assertSame(1, $settles);
 
         $now += 700;
+        // A forged payload on the same payer and nonce (so the same ledger key) gets nothing once it expired.
+        $forged = $payment;
+        $forged['payload']['signature'] = '0x'.str_repeat('1', 130);
+        $refused = $mw->process(self::paid($forged), $this->handler(body: 'forged run'));
+        self::assertSame(402, $refused->getStatusCode());
+        self::assertStringNotContainsString('forged run', (string) $refused->getBody());
+
         $retry = $mw->process(self::paid($payment), $this->handler());
         self::assertSame(200, $retry->getStatusCode(), (string) $retry->getBody());
         self::assertSame('paid content', (string) $retry->getBody());

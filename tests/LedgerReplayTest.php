@@ -647,13 +647,13 @@ final class LedgerReplayTest extends TestCase
      *
      * @param string $resource what the state is bound to: the HTTP route (method, path) or the MCP tool
      */
-    private function seedSettling(array $payment, array $state, bool $upfront = false, string $resource = 'POST /paid'): void
+    private function seedSettling(array $payment, array $state, bool $upfront = false, string $resource = 'POST example.test/paid'): void
     {
         $req = Networks::requirements('eip155:84532', '0.01', self::PAY_TO);
         if ($upfront) {
             $req['extra']['paymentFlow'] = 'upfront';
         }
-        $this->ledger->put(Settlement::key($payment), ['status' => 'settling'] + $state + ['purchase' => Sale::purchaseFingerprint($req, $resource)], 600);
+        $this->ledger->put(Settlement::key($payment), ['status' => 'settling'] + $state + ['purchase' => Sale::purchaseFingerprint($req, $resource), Sale::BOUND => true], 600);
     }
 
     /** A settle outcome with a reference the facilitator gave, not yet confirmed. */
