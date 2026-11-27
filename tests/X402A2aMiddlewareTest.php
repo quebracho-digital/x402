@@ -17,7 +17,6 @@ use Quebracho\X402\A2aServer;
 use Quebracho\X402\AgentCard;
 use Quebracho\X402\CacheTaskStore;
 use Quebracho\X402\EvmExact;
-use Quebracho\X402\FileLedger;
 use Quebracho\X402\Networks;
 use Quebracho\X402\Settlement;
 use Quebracho\X402\Signer;
@@ -71,7 +70,7 @@ final class X402A2aMiddlewareTest extends TestCase
         $price = fn (array $message): ?array => ($message['parts'][0]['data']['skill'] ?? null) === 'sellercheck' && null !== $this->offer ? [$this->offer] : null;
 
         return new X402A2aMiddleware(...$hooks + [
-            'schemes' => [new EvmExact()],
+            'schemes' => [new EvmExact(null, fn (): int => $this->now)],
             'price' => $price,
             'tasks' => $this->tasks,
             'ledger' => $this->ledger,

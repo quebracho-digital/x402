@@ -272,4 +272,37 @@ final class ReplaySafetyTest extends TestCase
         self::assertSame(409, $mw->process($other, $this->handler())->getStatusCode());
         self::assertSame(1, $this->runs);
     }
+
+    public function testAnUpfrontChargeIsDeliveredOnARetryAfterItsSignatureExpired(): void
+    {
+        // Paid upfront, the handler failed; the buyer retries after validBefore. The money moved: deliver it.
+        $now = time();
+        $req = Networks::requirements('eip155:84532', '0.01', '0x000000000000000000000000000000000000dEaD');
+        $req['extra']['paymentFlow'] = 'upfront';
+        $f = new Psr17Factory();
+        $settles = 0;
+        $settle = function (array $payment, array $r) use (&$settles): array {
+            ++$settles;
+
+            return Settlement::mock()($payment, $r);
+        };
+        $ledger = new ClockedLedger(function () use (&$now): int {
+            return $now;
+        });
+        $mw = new X402Middleware([new EvmExact(null, function () use (&$now): int {
+            return $now;
+        })], static fn (ServerRequestInterface $r) => [$req], static fn (string $k): bool => throw new \LogicException('ledger claims'), $f, $f, $settle, ledger: $ledger);
+        $required = PaymentHeaders::decode($mw->process(new ServerRequest('POST', 'https://example.test/paid'), $this->handler())->getHeaderLine(PaymentHeaders::REQUIRED));
+        $payment = (new EvmExact(new Signer(self::BUYER), function () use (&$now): int {
+            return $now;
+        }))->pay($required, $required['accepts'][0]);
+        self::assertSame(500, $mw->process(self::paid($payment), $this->handler(status: 500))->getStatusCode());
+        self::assertSame(1, $settles);
+
+        $now += 700;
+        $retry = $mw->process(self::paid($payment), $this->handler());
+        self::assertSame(200, $retry->getStatusCode(), (string) $retry->getBody());
+        self::assertSame('paid content', (string) $retry->getBody());
+        self::assertSame(1, $settles);
+    }
 }
