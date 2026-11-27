@@ -240,4 +240,36 @@ final class ReplaySafetyTest extends TestCase
         // The one-argument call keeps its meaning (CompatibilityTest).
         self::assertSame(Sale::purchaseFingerprint($req), Sale::purchaseFingerprint($req, ''));
     }
+
+    // --- Audit 2026-11-27 (x402-reviewer) ---------------------------------------------------------------------
+
+    public function testAStateWrittenBeforeTheUpgradeIsStillDelivered(): void
+    {
+        // Medium: paid upfront by the old version, not delivered yet; the upgrade must not strand that money.
+        $req = Networks::requirements('eip155:84532', '0.01', '0x000000000000000000000000000000000000dEaD');
+        $req['extra']['paymentFlow'] = 'upfront';
+        $f = new Psr17Factory();
+        $mw = new X402Middleware([new EvmExact()], static fn (ServerRequestInterface $r) => [$req], static fn (string $k): bool => throw new \LogicException('ledger claims'), $f, $f, static fn (): array => throw new \LogicException('no second settle'), ledger: $this->ledger);
+        $required = PaymentHeaders::decode($mw->process(new ServerRequest('POST', 'https://example.test/paid'), $this->handler())->getHeaderLine(PaymentHeaders::REQUIRED));
+        $payment = (new EvmExact(new Signer(self::BUYER)))->pay($required, $required['accepts'][0]);
+        $receipt = ['success' => true, 'transaction' => '0xabc', 'network' => 'eip155:84532'];
+        // As the previous release wrote it: an offer-only fingerprint, no binding marker.
+        $this->ledger->put(Settlement::key($payment), ['status' => 'settled', 'receipt' => $receipt, 'handler_ran' => false, 'purchase' => Sale::purchaseFingerprint($req)], 600);
+        $this->runs = 0;
+        $response = $mw->process(self::paid($payment), $this->handler());
+        self::assertSame(200, $response->getStatusCode());
+        self::assertSame('paid content', (string) $response->getBody());
+        self::assertSame(1, $this->runs);
+    }
+
+    public function testAPaymentForOneHostIsNotReplayedOnAnother(): void
+    {
+        // Low: two sites sharing one ledger, same path and offer.
+        $mw = $this->http();
+        $payment = $this->payment($mw);
+        $mw->process(self::paid($payment), $this->handler());
+        $other = new ServerRequest('POST', 'https://other.test/paid', [PaymentHeaders::SIGNATURE => PaymentHeaders::encode($payment)]);
+        self::assertSame(409, $mw->process($other, $this->handler())->getStatusCode());
+        self::assertSame(1, $this->runs);
+    }
 }

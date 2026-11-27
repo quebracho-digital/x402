@@ -605,6 +605,64 @@ final class X402A2aMiddlewareTest extends TestCase
         self::assertSame(0, $this->settles);
     }
 
+    // --- Audit 2026-11-27 (x402-reviewer) ---------------------------------------------------------------------
+
+    public function testAPricedMessageCannotRideOnAnOpenFreeTask(): void
+    {
+        // Critical: a free message left its task open; the priced request sent on that task must not run unpaid.
+        $this->answer = fn (): array => ['state' => A2a::INPUT_REQUIRED, 'parts' => [['text' => 'anything else?']]];
+        $free = new ServerRequest('POST', 'https://ombu.example/a2a', self::headers(), json_encode(['jsonrpc' => '2.0', 'id' => 1, 'method' => 'message/send', 'params' => ['message' => ['role' => 'user', 'messageId' => 'm-0', 'parts' => [['kind' => 'text', 'text' => 'hello']]]]]));
+        $open = self::out($this->middleware()->process($free, $this->server()))['result'];
+        self::assertSame('input-required', $open['status']['state']);
+        $this->answer = fn (): array => ['state' => A2a::COMPLETED, 'parts' => [['text' => 'paid secret']]];
+
+        $sneak = self::out($this->middleware()->process(self::ask(['taskId' => $open['id'], 'contextId' => $open['contextId'], 'messageId' => 'm-1']), $this->server()));
+        self::assertStringNotContainsString('paid secret', json_encode($sneak));
+        self::assertSame(A2a::UNSUPPORTED_OPERATION, $sneak['error']['code']);
+        self::assertCount(1, $this->runs, 'only the free message ran');
+        self::assertSame(0, $this->settles);
+    }
+
+    public function testASecondPaymentOnATaskWhileTheFirstRunsIsRefused(): void
+    {
+        // High: a buyer whose client timed out pays again with a fresh signature while the first still runs.
+        $task = $this->offered();
+        $second = $this->pay($task);
+        $inner = null;
+        $this->answer = function () use ($second, &$inner): array {
+            if (null === $inner) {
+                $inner = self::out($this->middleware()->process($second, $this->server()));
+            }
+
+            return ['state' => A2a::COMPLETED, 'parts' => [['text' => 'clean']]];
+        };
+        $outer = self::out($this->middleware()->process($this->pay($task), $this->server()))['result'];
+        self::assertSame('completed', $outer['status']['state']);
+        self::assertNotSame('completed', $inner['result']['status']['state'] ?? null);
+        self::assertSame('IN_PROGRESS', $inner['result']['status']['message']['metadata'][A2a::ERROR] ?? null);
+        self::assertCount(1, $this->runs);
+        self::assertSame(1, $this->settles);
+    }
+
+    public function testAnUpfrontChargeNotYetDeliveredCannotBeCanceled(): void
+    {
+        // Low: canceling would strand money that already moved; the retry must still deliver it.
+        $this->offer['extra']['paymentFlow'] = 'upfront';
+        $task = $this->offered();
+        $pay = $this->pay($task);
+        $this->answer = fn (): array => throw new \RuntimeException('down');
+        $this->middleware()->process($pay, $this->server());
+        self::assertSame(1, $this->settles);
+
+        $cancel = new ServerRequest('POST', 'https://ombu.example/a2a', self::headers(), json_encode(['jsonrpc' => '2.0', 'id' => 3, 'method' => 'tasks/cancel', 'params' => ['id' => $task['id']]]));
+        self::assertSame(A2a::TASK_NOT_CANCELABLE, self::out($this->middleware()->process($cancel, $this->server()))['error']['code']);
+
+        $this->answer = fn (): array => ['state' => A2a::COMPLETED, 'parts' => [['text' => 'clean']]];
+        $done = self::out($this->middleware()->process($pay, $this->server()))['result'];
+        self::assertSame('completed', $done['status']['state']);
+        self::assertSame(1, $this->settles, 'delivered without a second charge');
+    }
+
     public function testTheOfferLivesFifteenMinutesByDefault(): void
     {
         self::assertSame(900, X402A2aMiddleware::TTL);
