@@ -1,5 +1,27 @@
 # Upgrading
 
+## Unreleased
+
+- **An upfront charge is delivered after its signature expired.** In the released library a payment charged
+  before the handler (`extra.paymentFlow = upfront`) whose handler failed could not be delivered once its
+  `validBefore` passed: the time check ran before the ledger was read, so the buyer paid and got 402 or
+  `in_progress`. `Sale::stored()` now serves a state of the same purchase to the same payment bytes past that
+  window (the state keeps a `Sale::PAYMENT` fingerprint; a state written by an older release has none and is
+  not served late). A payment with no stored state, or another signature on the same nonce, is still refused.
+- **A stored state is bound to the route.** The `purchase` fingerprint now includes the HTTP method, host, path and
+  query (`X402Middleware`) or the tool (`X402McpMiddleware`, `mcp://tool/<name>`), and the state carries
+  `Sale::BOUND`. A state stored by the previous release has no such marker: it is still compared with the
+  offer-only fingerprint, so a payment already in flight is delivered after the upgrade. That compatibility
+  path goes in the next major (ROADMAP); new states are always bound. `Sale::purchaseFingerprint($req)` with
+  one argument keeps its value.
+- **A replayed answer carries only safe headers.** Only `Sale::REPLAY_HEADERS` (Content-Type,
+  Content-Language, Content-Disposition, Content-Location, Cache-Control, Last-Modified, ETag, Link) are
+  stored and replayed; a state written by an older version is cleaned when it is replayed. An answer with
+  `Content-Encoding`, a `Vary` other than `Accept-Encoding`, or a range (206 / `Content-Range`) is no longer
+  stored: its retry gets `409 already_settled`.
+- **EURC on Arc mainnet.** `Networks::requirements(..., currency: Networks::EUR)` offers EURC on
+  `eip155:5042`; `get()` and `find()` still describe the USD token. A `Budget` in dollars refuses a euro offer.
+
 ## From 0.5.1 to 0.6.0
 
 Concordium is new and experimental. The first two points also touch the shared
