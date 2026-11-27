@@ -163,7 +163,8 @@ final class ReplaySafetyTest extends TestCase
         $again = $mw->process(self::paid($payment), $this->handler($headers, $status));
         // Not stored: a retry is refused as already settled, never served a body that differs from the first.
         self::assertSame(1, $this->runs);
-        self::assertSame(402, $again->getStatusCode());
+        self::assertSame(409, $again->getStatusCode());
+        self::assertSame('already_settled', json_decode((string) $again->getBody(), true)['error']);
         self::assertNotSame('paid content', (string) $again->getBody());
     }
 
@@ -192,7 +193,8 @@ final class ReplaySafetyTest extends TestCase
         $payment = $this->payment($mw, path: '/cheap');
         self::assertSame(200, $mw->process(self::paid($payment, path: '/cheap'), $this->handler(body: 'cheap content'))->getStatusCode());
         $other = $mw->process(self::paid($payment, path: '/premium'), $this->handler(body: 'premium content'));
-        self::assertSame(402, $other->getStatusCode());
+        self::assertSame(409, $other->getStatusCode());
+        self::assertSame('already_settled', json_decode((string) $other->getBody(), true)['error']);
         self::assertStringNotContainsString('content', (string) $other->getBody());
         self::assertSame(1, $this->runs);
     }
@@ -202,7 +204,7 @@ final class ReplaySafetyTest extends TestCase
         $mw = $this->http();
         $payment = $this->payment($mw, 'GET');
         $mw->process(self::paid($payment, 'GET'), $this->handler());
-        self::assertSame(402, $mw->process(self::paid($payment, 'DELETE'), $this->handler())->getStatusCode());
+        self::assertSame(409, $mw->process(self::paid($payment, 'DELETE'), $this->handler())->getStatusCode());
         self::assertSame(1, $this->runs);
     }
 
@@ -211,7 +213,7 @@ final class ReplaySafetyTest extends TestCase
         $mw = $this->http();
         $payment = $this->payment($mw, path: '/report?id=1');
         $mw->process(self::paid($payment, path: '/report?id=1'), $this->handler());
-        self::assertSame(402, $mw->process(self::paid($payment, path: '/report?id=2'), $this->handler())->getStatusCode());
+        self::assertSame(409, $mw->process(self::paid($payment, path: '/report?id=2'), $this->handler())->getStatusCode());
         self::assertSame('paid content', (string) $mw->process(self::paid($payment, path: '/report?id=1'), $this->handler())->getBody());
         self::assertSame(1, $this->runs);
     }

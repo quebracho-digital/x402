@@ -642,14 +642,18 @@ final class LedgerReplayTest extends TestCase
         };
     }
 
-    /** Writes a state as a crash would leave it, for a payment whose settle outcome was lost. */
-    private function seedSettling(array $payment, array $state, bool $upfront = false): void
+    /**
+     * Writes a state as a crash would leave it, for a payment whose settle outcome was lost.
+     *
+     * @param string $resource what the state is bound to: the HTTP route (method, path) or the MCP tool
+     */
+    private function seedSettling(array $payment, array $state, bool $upfront = false, string $resource = 'POST /paid'): void
     {
         $req = Networks::requirements('eip155:84532', '0.01', self::PAY_TO);
         if ($upfront) {
             $req['extra']['paymentFlow'] = 'upfront';
         }
-        $this->ledger->put(Settlement::key($payment), ['status' => 'settling'] + $state + ['purchase' => Sale::purchaseFingerprint($req)], 600);
+        $this->ledger->put(Settlement::key($payment), ['status' => 'settling'] + $state + ['purchase' => Sale::purchaseFingerprint($req, $resource)], 600);
     }
 
     /** A settle outcome with a reference the facilitator gave, not yet confirmed. */
@@ -723,7 +727,7 @@ final class LedgerReplayTest extends TestCase
     public function testMcpSettlingWithAReferenceConfirmedByTheLookupRunsTheToolOnceUpfront(): void
     {
         $payment = $this->mcpPayment($this->mcp(upfront: true));
-        $this->seedSettling($payment, self::REFERENCE, true);
+        $this->seedSettling($payment, self::REFERENCE, true, 'mcp://tool/wisdom');
 
         $answer = self::answer($this->mcp($this->noSecondSettle(), $this->confirmed(), upfront: true)->process(self::mcpCall(2, $payment), $this->toolHandler()));
         self::assertSame('paid content', $answer['result']['content'][0]['text']);

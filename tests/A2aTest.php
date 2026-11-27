@@ -78,7 +78,7 @@ final class A2aTest extends TestCase
         yield 'next major' => ['2.0'];
         yield 'with patch' => ['1.0.0'];
         yield 'garbage' => ['latest'];
-        yield 'injection' => ["1.0\r\nX-Evil: 1"];
+        yield 'a minor that does not exist' => ['1.1'];
     }
 
     #[DataProvider('activations')]
@@ -290,7 +290,13 @@ final class A2aTest extends TestCase
         yield 'role unknown' => [['role' => 'admin'] + $ok];
         yield 'metadata a list' => [['metadata' => [1]] + $ok];
         yield 'metadata a string' => [['metadata' => 'x'] + $ok];
-        yield 'invalid utf-8 in text' => [['parts' => [['kind' => 'text', 'text' => "\xC3\x28"]]] + $ok];
+    }
+
+    public function testInvalidUtf8IsAParseError(): void
+    {
+        // json_encode cannot write it: the buyer's raw bytes, as they would arrive.
+        $body = '{"jsonrpc":"2.0","id":1,"method":"message/send","params":{"message":{"kind":"message","role":"user","messageId":"m","parts":[{"kind":"text","text":"'."\xC3\x28".'"}]}}}';
+        self::assertSame(A2a::PARSE_ERROR, self::code(fn () => A2a::parse(self::rpc($body))));
     }
 
     public function testSendMessageNeedsAMessage(): void

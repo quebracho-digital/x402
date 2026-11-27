@@ -20,6 +20,7 @@ use Quebracho\X402\EvmExact;
 use Quebracho\X402\FileClaims;
 use Quebracho\X402\HttpFacilitator;
 use Quebracho\X402\Networks;
+use Quebracho\X402\TokenBlacklist;
 use Quebracho\X402\PayingHttpClient;
 use Quebracho\X402\PayingMcpClient;
 use Quebracho\X402\PaymentHeaders;
@@ -300,8 +301,8 @@ final class CompatibilityTest extends TestCase
         foreach ($api['constants'] as $name => $c) {
             if (!$rc->hasConstant($name)) {
                 $problems[] = "constante $name eliminada";
-            } elseif (Networks::class === $fqn && 'ALL' === $name && \is_array($rc->getConstant($name))) {
-                // Networks::ALL may gain entries (a new chain is an addition); every entry of the release must stay as it was. Other tables are strict.
+            } elseif (\in_array([$fqn, $name], [[Networks::class, 'ALL'], [TokenBlacklist::class, 'TOKENS']], true) && \is_array($rc->getConstant($name))) {
+                // Networks::ALL and TokenBlacklist::TOKENS may gain entries (a new chain or token is an addition); every entry of the release must stay as it was. Other tables are strict.
                 foreach ($c['value'] as $key => $value) {
                     if (($rc->getConstant($name)[$key] ?? null) !== $value) {
                         $problems[] = "constante $name: la entrada $key cambió o desapareció";
