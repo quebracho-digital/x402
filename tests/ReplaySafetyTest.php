@@ -1,0 +1,241 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Quebracho\X402\Tests;
+
+use Nyholm\Psr7\Factory\Psr17Factory;
+use Nyholm\Psr7\Response;
+use Nyholm\Psr7\ServerRequest;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\ServerRequestInterface;
+use Psr\Http\Server\RequestHandlerInterface;
+use Quebracho\X402\EvmExact;
+use Quebracho\X402\FileLedger;
+use Quebracho\X402\Networks;
+use Quebracho\X402\PaymentHeaders;
+use Quebracho\X402\Sale;
+use Quebracho\X402\Settlement;
+use Quebracho\X402\Signer;
+use Quebracho\X402\X402McpMiddleware;
+use Quebracho\X402\X402Middleware;
+
+/**
+ * What a replayed answer may carry, and what it may be replayed for (ROADMAP: "A replayed answer carries only an
+ * allowlist of headers" and "Bind a stored state to the method and resource too").
+ */
+final class ReplaySafetyTest extends TestCase
+{
+    use TempClaims;
+
+    private const string BUYER = '0x4c0883a69102937d6231471b5dbb6204fe5129617082792ae468d01a3f362318';
+
+    private int $runs = 0;
+    private FileLedger $ledger;
+
+    protected function setUp(): void
+    {
+        $this->ledger = new FileLedger($this->claimsDir());
+    }
+
+    private function http(): X402Middleware
+    {
+        $req = Networks::requirements('eip155:84532', '0.01', '0x000000000000000000000000000000000000dEaD');
+        $f = new Psr17Factory();
+
+        // One offer for every route: what a stored state is bound to must be the route, not only the offer.
+        return new X402Middleware([new EvmExact()], static fn (ServerRequestInterface $r) => [$req], static fn (string $k): bool => throw new \LogicException('ledger claims'), $f, $f, Settlement::mock(), ledger: $this->ledger);
+    }
+
+    private function mcp(): X402McpMiddleware
+    {
+        $req = Networks::requirements('eip155:84532', '0.01', '0x000000000000000000000000000000000000dEaD');
+        $f = new Psr17Factory();
+
+        return new X402McpMiddleware([new EvmExact()], static fn (array $p) => [$req], static fn (string $k): bool => throw new \LogicException('ledger claims'), $f, $f, Settlement::mock(), ledger: $this->ledger);
+    }
+
+    /** @param array<string, string|string[]> $headers */
+    private function handler(array $headers = [], int $status = 200, string $body = 'paid content'): RequestHandlerInterface
+    {
+        return new class($this->runs, new Response($status, $headers, $body)) implements RequestHandlerInterface {
+            public function __construct(private int &$runs, private ResponseInterface $response)
+            {
+            }
+
+            public function handle(ServerRequestInterface $request): ResponseInterface
+            {
+                ++$this->runs;
+
+                return $this->response;
+            }
+        };
+    }
+
+    private function payment(X402Middleware $middleware, string $method = 'POST', string $path = '/paid'): array
+    {
+        $first = $middleware->process(new ServerRequest($method, 'https://example.test'.$path), $this->handler());
+        $required = PaymentHeaders::decode($first->getHeaderLine(PaymentHeaders::REQUIRED));
+
+        return (new EvmExact(new Signer(self::BUYER)))->pay($required, $required['accepts'][0]);
+    }
+
+    private static function paid(array $payment, string $method = 'POST', string $path = '/paid'): ServerRequest
+    {
+        return new ServerRequest($method, 'https://example.test'.$path, [PaymentHeaders::SIGNATURE => PaymentHeaders::encode($payment)]);
+    }
+
+    // --- Headers of a replayed answer -------------------------------------------------------------------------
+
+    public function testAReplayCarriesOnlyTheAllowedHeaders(): void
+    {
+        $mw = $this->http();
+        $payment = $this->payment($mw);
+        $headers = [
+            'Content-Type' => 'application/pdf',
+            'Content-Disposition' => 'attachment; filename="report.pdf"',
+            'Content-Language' => 'es',
+            'Set-Cookie' => 'session=first-buyer; HttpOnly',
+            'Authorization' => 'Bearer leaked',
+            'WWW-Authenticate' => 'Basic realm="x"',
+            'X-Internal-User' => '42',
+        ];
+        $first = $mw->process(self::paid($payment), $this->handler($headers));
+        // The first delivery is the handler's own answer: the allowlist is for what is stored and replayed.
+        self::assertSame('session=first-buyer; HttpOnly', $first->getHeaderLine('Set-Cookie'));
+
+        $again = $mw->process(self::paid($payment), $this->handler($headers));
+        self::assertSame(1, $this->runs);
+        self::assertSame('paid content', (string) $again->getBody());
+        self::assertSame('application/pdf', $again->getHeaderLine('Content-Type'));
+        self::assertSame('attachment; filename="report.pdf"', $again->getHeaderLine('Content-Disposition'));
+        self::assertSame('es', $again->getHeaderLine('Content-Language'));
+        foreach (['Set-Cookie', 'Authorization', 'WWW-Authenticate', 'X-Internal-User'] as $name) {
+            self::assertFalse($again->hasHeader($name), $name);
+        }
+        self::assertTrue(PaymentHeaders::decode($again->getHeaderLine(PaymentHeaders::RESPONSE))['success']);
+    }
+
+    public function testTheStoredStateHoldsNoDisallowedHeader(): void
+    {
+        $mw = $this->http();
+        $payment = $this->payment($mw);
+        $mw->process(self::paid($payment), $this->handler(['Set-Cookie' => 'session=secret', 'Content-Type' => 'text/plain']));
+        $stored = $this->ledger->get(Settlement::key($payment, [new EvmExact()]));
+        self::assertNotNull($stored);
+        $text = json_encode($stored);
+        self::assertStringNotContainsString('session=secret', $text);
+        self::assertStringNotContainsStringIgnoringCase('set-cookie', $text);
+    }
+
+    public function testTheAllowlistIsDeclaredAsASet(): void
+    {
+        self::assertSame(['Content-Type', 'Content-Language', 'Content-Disposition', 'Content-Location', 'Cache-Control', 'Last-Modified', 'ETag', 'Link'], Sale::REPLAY_HEADERS);
+    }
+
+    public function testRestoreFiltersAStateWrittenBeforeTheAllowlist(): void
+    {
+        // A state stored by an older version (every header kept) is cleaned when it is replayed.
+        $f = new Psr17Factory();
+        $response = Settlement::restore(['status' => 200, 'headers' => ['Set-Cookie' => 'a=b', 'Content-Type' => 'text/plain', 'authorization' => 'x'], 'body' => base64_encode('ok')], $f, $f);
+        self::assertSame('text/plain', $response->getHeaderLine('Content-Type'));
+        self::assertFalse($response->hasHeader('Set-Cookie'));
+        self::assertFalse($response->hasHeader('Authorization'));
+        self::assertSame('ok', (string) $response->getBody());
+    }
+
+    public function testRestoreMatchesHeaderNamesWhateverTheirCase(): void
+    {
+        $f = new Psr17Factory();
+        $response = Settlement::restore(['status' => 200, 'headers' => ['content-type' => 'text/plain', 'SET-COOKIE' => 'a=b'], 'body' => base64_encode('ok')], $f, $f);
+        self::assertSame('text/plain', $response->getHeaderLine('Content-Type'));
+        self::assertFalse($response->hasHeader('Set-Cookie'));
+    }
+
+    #[DataProvider('unstorable')]
+    public function testAnAnswerThatCannotBeReplayedFaithfullyIsNotStored(array $headers, int $status): void
+    {
+        $mw = $this->http();
+        $payment = $this->payment($mw);
+        self::assertSame($status, $mw->process(self::paid($payment), $this->handler($headers, $status))->getStatusCode());
+        $again = $mw->process(self::paid($payment), $this->handler($headers, $status));
+        // Not stored: a retry is refused as already settled, never served a body that differs from the first.
+        self::assertSame(1, $this->runs);
+        self::assertSame(402, $again->getStatusCode());
+        self::assertNotSame('paid content', (string) $again->getBody());
+    }
+
+    public static function unstorable(): iterable
+    {
+        yield 'compressed' => [['Content-Encoding' => 'gzip'], 200];
+        yield 'varies by request' => [['Vary' => 'Accept-Language'], 200];
+        yield 'a range' => [['Content-Range' => 'bytes 0-9/100'], 206];
+    }
+
+    public function testVaryOnlyOnAcceptEncodingIsStillStoredWhenNotCompressed(): void
+    {
+        // Vary: Accept-Encoding on an uncompressed body is the common default of servers; the body is the same.
+        $mw = $this->http();
+        $payment = $this->payment($mw);
+        $mw->process(self::paid($payment), $this->handler(['Vary' => 'Accept-Encoding']));
+        self::assertSame('paid content', (string) $mw->process(self::paid($payment), $this->handler())->getBody());
+        self::assertSame(1, $this->runs);
+    }
+
+    // --- What a stored state is bound to -------------------------------------------------------------------
+
+    public function testAPaymentForOneRouteIsNotReplayedOnAnotherWithTheSameOffer(): void
+    {
+        $mw = $this->http();
+        $payment = $this->payment($mw, path: '/cheap');
+        self::assertSame(200, $mw->process(self::paid($payment, path: '/cheap'), $this->handler(body: 'cheap content'))->getStatusCode());
+        $other = $mw->process(self::paid($payment, path: '/premium'), $this->handler(body: 'premium content'));
+        self::assertSame(402, $other->getStatusCode());
+        self::assertStringNotContainsString('content', (string) $other->getBody());
+        self::assertSame(1, $this->runs);
+    }
+
+    public function testAPaymentForOneMethodIsNotReplayedOnAnother(): void
+    {
+        $mw = $this->http();
+        $payment = $this->payment($mw, 'GET');
+        $mw->process(self::paid($payment, 'GET'), $this->handler());
+        self::assertSame(402, $mw->process(self::paid($payment, 'DELETE'), $this->handler())->getStatusCode());
+        self::assertSame(1, $this->runs);
+    }
+
+    public function testTheQueryIsPartOfTheRoute(): void
+    {
+        $mw = $this->http();
+        $payment = $this->payment($mw, path: '/report?id=1');
+        $mw->process(self::paid($payment, path: '/report?id=1'), $this->handler());
+        self::assertSame(402, $mw->process(self::paid($payment, path: '/report?id=2'), $this->handler())->getStatusCode());
+        self::assertSame('paid content', (string) $mw->process(self::paid($payment, path: '/report?id=1'), $this->handler())->getBody());
+        self::assertSame(1, $this->runs);
+    }
+
+    public function testAnMcpPaymentForOneToolIsNotReplayedOnAnother(): void
+    {
+        $mw = $this->mcp();
+        $call = static fn (string $tool, ?array $payment = null): ServerRequest => new ServerRequest('POST', 'https://example.test/mcp', ['Content-Type' => 'application/json'], json_encode(['jsonrpc' => '2.0', 'id' => 2, 'method' => 'tools/call', 'params' => ['name' => $tool, 'arguments' => []] + (null === $payment ? [] : ['_meta' => [X402McpMiddleware::PAYMENT => $payment]])]));
+        $tool = fn (): RequestHandlerInterface => $this->handler(['Content-Type' => 'application/json'], body: json_encode(['jsonrpc' => '2.0', 'id' => 2, 'result' => ['content' => [['type' => 'text', 'text' => 'tool output']]]]));
+        $required = json_decode((string) $mw->process($call('cheap'), $tool())->getBody(), true)['result']['structuredContent'];
+        $payment = (new EvmExact(new Signer(self::BUYER)))->pay($required, $required['accepts'][0]);
+        $mw->process($call('cheap', $payment), $tool());
+        $other = json_decode((string) $mw->process($call('premium', $payment), $tool())->getBody(), true)['result'];
+        self::assertTrue($other['isError']);
+        self::assertSame('already_settled', $other['structuredContent']['error']);
+        self::assertSame(1, $this->runs);
+    }
+
+    public function testTheFingerprintTakesTheResource(): void
+    {
+        $req = Networks::requirements('eip155:84532', '0.01', '0x000000000000000000000000000000000000dEaD');
+        self::assertNotSame(Sale::purchaseFingerprint($req, 'POST /a'), Sale::purchaseFingerprint($req, 'POST /b'));
+        self::assertSame(Sale::purchaseFingerprint($req, 'POST /a'), Sale::purchaseFingerprint($req, 'POST /a'));
+        // The one-argument call keeps its meaning (CompatibilityTest).
+        self::assertSame(Sale::purchaseFingerprint($req), Sale::purchaseFingerprint($req, ''));
+    }
+}
