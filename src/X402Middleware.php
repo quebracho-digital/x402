@@ -136,7 +136,9 @@ final class X402Middleware implements MiddlewareInterface
         if (null === $req) {
             return $this->required($accepts, $resource, 'The payment matches none of the accepted offers');
         }
-        $sale = $this->sale($payment, $req);
+        $uri = $request->getUri();
+        // What the payment is bound to besides the offer: this method and this path with its query.
+        $sale = $this->sale($payment, $req, $request->getMethod().' '.$uri->getHost().$uri->getPath().('' === $uri->getQuery() ? '' : '?'.$uri->getQuery()));
         $keep = !self::sensitive($this->sensitive, $request);
         $run = null;
         try {
@@ -243,15 +245,15 @@ final class X402Middleware implements MiddlewareInterface
     /**
      * The claim and release come from the ledger when there is one, else from the closures.
      */
-    private function sale(array $payment, array $req): Sale
+    private function sale(array $payment, array $req, string $route): Sale
     {
         if (null === $this->ledger) {
-            return new Sale($this->schemes, $this->claim, $this->settle, $this->events, $this->verify, $this->release, $payment, $req, ofac: $this->ofac);
+            return new Sale($this->schemes, $this->claim, $this->settle, $this->events, $this->verify, $this->release, $payment, $req, ofac: $this->ofac, resource: $route);
         }
         $ledger = $this->ledger;
         $ttl = Settlement::ttl($payment, [], $this->schemes);
 
-        return new Sale($this->schemes, fn (string $key): bool => $ledger->claim($key, $ttl), $this->settle, $this->events, $this->verify, fn (string $key) => $ledger->release($key), $payment, $req, ofac: $this->ofac);
+        return new Sale($this->schemes, fn (string $key): bool => $ledger->claim($key, $ttl), $this->settle, $this->events, $this->verify, fn (string $key) => $ledger->release($key), $payment, $req, ofac: $this->ofac, resource: $route);
     }
 
     /**

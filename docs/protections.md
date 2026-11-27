@@ -24,7 +24,9 @@ who signed) is "paid"; anything else withholds the output.
   `purchase` fingerprint of the seller's offer (network, asset, payTo, amount
   and extra). A nonce from a cheap upfront offer cannot authorize a different,
   more expensive offer: the retry gets `409 already_settled` before the handler
-  runs. The claim key stays nonce-based for anti-replay.
+  runs. The claim key stays nonce-based for anti-replay. On HTTP the binding also covers the method, the host,
+  the path and the raw query string: a payment for one route is not delivered on another, and a reordered or
+  re-encoded query is a different route (fail closed).
 - **A claim is freed only when nothing can have been charged** (the handler
   delivered nothing, or the facilitator clearly refused). It is kept on
   `settlement_pending`, `facilitator_unavailable`, `unexpected_settle_error`
@@ -126,3 +128,4 @@ $stop->release();
   a link, a file somebody else owns and a directory others can write to. Anything at the path (even a directory)
   counts as engaged, and so does a flag directory the process cannot search, so a mistake pauses payments
   rather than silently leaving them on.
+- A retry after the signature expired must resend the same payment bytes: the stored fingerprint is exact, so a re-signed payment of the same nonce is refused.

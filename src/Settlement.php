@@ -231,7 +231,8 @@ final class Settlement
     public static function restore(array $stored, ResponseFactoryInterface $responses, StreamFactoryInterface $streams): ResponseInterface
     {
         $response = $responses->createResponse($stored['status']);
-        foreach ($stored['headers'] as $name => $value) {
+        // Only the allowlist: a state written by an older version kept every header.
+        foreach (Sale::replayable($stored['headers']) as $name => $value) {
             $response = $response->withHeader((string) $name, (string) $value);
         }
 
