@@ -89,6 +89,11 @@ final class Buyer
         return new PayingMcpClient($client, $this->schemes, $this->budget, $streams, $this->onPaid, $this->events, $this->onRefused, $this->ofac, $this->stop);
     }
 
+    public function a2a(ClientInterface $client, StreamFactoryInterface $streams): PayingA2aClient
+    {
+        return new PayingA2aClient($client, $this->schemes, $this->budget, $streams, $this->onPaid, $this->events, $this->onRefused, $this->ofac, $this->stop);
+    }
+
     private function set(string $option, mixed $value): self
     {
         $copy = clone $this;
