@@ -92,6 +92,30 @@ final class PayingMcpClientTest extends TestCase
         return json_decode($body, true)['result'];
     }
 
+    public function testThePaidRetryCarriesNoStaleContentLength(): void
+    {
+        $sent = [];
+        $inner = $this->seller();
+        $spy = new class($inner, $sent) implements ClientInterface {
+            public function __construct(private ClientInterface $inner, private array &$sent)
+            {
+            }
+
+            public function sendRequest(RequestInterface $request): ResponseInterface
+            {
+                $this->sent[] = $request;
+
+                return $this->inner->sendRequest($request);
+            }
+        };
+        $key = new Signer('0x4c0883a69102937d6231471b5dbb6204fe5129617082792ae468d01a3f362318');
+        $client = new PayingMcpClient($spy, [new EvmExact($key)], Budget::usd('eip155:84532', '0.05'), new Psr17Factory());
+        $call = self::call();
+        $client->sendRequest($call->withHeader('Content-Length', (string) $call->getBody()->getSize()));
+        $length = $sent[1]->getHeaderLine('Content-Length');
+        self::assertTrue('' === $length || (int) $length === \strlen((string) $sent[1]->getBody()), "Content-Length $length");
+    }
+
     public function testPaysInBandAndReadsTheReceipt(): void
     {
         foreach ([false, true] as $sse) {

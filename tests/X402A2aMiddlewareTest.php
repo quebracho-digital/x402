@@ -41,8 +41,8 @@ final class X402A2aMiddlewareTest extends TestCase
 
     private int $now;
     private int $settles = 0;
-    private CacheTaskStore $tasks;
-    private FileLedger $ledger;
+    private \Quebracho\X402\A2aTaskStore $tasks;
+    private \Quebracho\X402\PaymentLedger $ledger;
     /** @var list<array{message: array, taskId: string}> */
     private array $runs = [];
     private \Closure $answer;
@@ -52,7 +52,7 @@ final class X402A2aMiddlewareTest extends TestCase
     {
         $this->now = time();
         $this->tasks = new CacheTaskStore(new ArrayCache(), fn (): int => $this->now);
-        $this->ledger = new FileLedger($this->claimsDir());
+        $this->ledger = new ClockedLedger(fn (): int => $this->now);
         $this->answer = fn (): array => ['state' => A2a::COMPLETED, 'parts' => [['text' => 'clean']], 'artifacts' => [['artifactId' => 'report', 'parts' => [['data' => ['sanctioned' => false]]]]]];
         $this->offer = Networks::requirements('eip155:84532', '0.01', '0x000000000000000000000000000000000000dEaD');
     }
@@ -661,6 +661,89 @@ final class X402A2aMiddlewareTest extends TestCase
         $done = self::out($this->middleware()->process($pay, $this->server()))['result'];
         self::assertSame('completed', $done['status']['state']);
         self::assertSame(1, $this->settles, 'delivered without a second charge');
+    }
+
+    // --- Second audit 2026-11-27 (x402-reviewer) --------------------------------------------------------------
+
+    public function testAPendingPaymentKeepsTheTaskFromASecondOneAfterItsSignatureExpires(): void
+    {
+        // High: the task's lock outlived only the signature, not the money in flight.
+        $task = $this->offered();
+        $pending = fn (array $payment, array $req): array => ['success' => false, 'errorReason' => 'settlement_pending', 'transaction' => '0x'.str_repeat('a', 64), 'network' => $req['network']];
+        $this->middleware($pending)->process($this->pay($task), $this->server());
+        self::assertSame(1, $this->settles);
+
+        $this->now += 700;
+        $out = self::out($this->middleware()->process($this->pay($task), $this->server()));
+        self::assertSame(1, $this->settles, 'no second charge for the same task');
+        self::assertNotSame('completed', $out['result']['status']['state'] ?? null);
+        self::assertCount(1, $this->runs);
+    }
+
+    public function testAnUpfrontChargeIsStillDeliveredAfterItsSignatureExpires(): void
+    {
+        // Medium: charged upfront, the skill failed; the retry must deliver, however late, and nothing else is charged.
+        $this->offer['extra']['paymentFlow'] = 'upfront';
+        $task = $this->offered();
+        $pay = $this->pay($task);
+        $this->answer = fn (): array => throw new \RuntimeException('down');
+        $this->middleware()->process($pay, $this->server());
+        self::assertSame(1, $this->settles);
+
+        $this->now += 700;
+        $this->answer = fn (): array => ['state' => A2a::COMPLETED, 'parts' => [['text' => 'clean']]];
+        $other = self::out($this->middleware()->process($this->pay($task), $this->server()));
+        self::assertNotSame('completed', $other['result']['status']['state'] ?? null, 'a second payment is refused');
+        $done = self::out($this->middleware()->process($pay, $this->server()))['result'];
+        self::assertSame('completed', $done['status']['state']);
+        self::assertSame(1, $this->settles);
+    }
+
+    public function testACancelDuringTheUpfrontSettleIsRefused(): void
+    {
+        // Low/Medium: the cancel was checked before the settle marked the task, then wrote a stale record.
+        $this->offer['extra']['paymentFlow'] = 'upfront';
+        $task = $this->offered();
+        $cancel = new ServerRequest('POST', 'https://ombu.example/a2a', self::headers(), json_encode(['jsonrpc' => '2.0', 'id' => 3, 'method' => 'tasks/cancel', 'params' => ['id' => $task['id']]]));
+        $canceled = null;
+        $settle = function (array $payment, array $req) use ($cancel, &$canceled): array {
+            $canceled = self::out($this->middleware()->process($cancel, $this->server()));
+
+            return Settlement::mock()($payment, $req);
+        };
+        $done = self::out($this->middleware($settle)->process($this->pay($task), $this->server()))['result'];
+        self::assertSame(A2a::TASK_NOT_CANCELABLE, $canceled['error']['code'] ?? null);
+        self::assertSame('completed', $done['status']['state']);
+    }
+
+    public function testNothingIsChargedWhenTheTaskCannotBeMarkedFirst(): void
+    {
+        // Fail closed: the mark that the task's money is moving is written before the settle, or nothing moves.
+        $this->offer['extra']['paymentFlow'] = 'upfront';
+        $task = $this->offered();
+        $real = $this->tasks;
+        $this->tasks = new class($real) implements \Quebracho\X402\A2aTaskStore {
+            public function __construct(private readonly \Quebracho\X402\A2aTaskStore $real)
+            {
+            }
+
+            public function get(string $id): ?array
+            {
+                return $this->real->get($id);
+            }
+
+            public function put(string $id, array $record, int $ttl): void
+            {
+                if (isset($record['x402'][X402A2aMiddleware::CHARGED])) {
+                    throw new \Quebracho\X402\LedgerUnavailableException('store down');
+                }
+                $this->real->put($id, $record, $ttl);
+            }
+        };
+        $out = self::out($this->middleware()->process($this->pay($task), $this->server()));
+        self::assertSame(0, $this->settles);
+        self::assertSame([], $this->runs);
+        self::assertNotSame('completed', $out['result']['status']['state'] ?? null);
     }
 
     public function testTheOfferLivesFifteenMinutesByDefault(): void

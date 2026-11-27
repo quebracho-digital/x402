@@ -347,6 +347,40 @@ final class PayingA2aClientTest extends TestCase
         self::assertSame('0', $budget->spent('eip155:84532'));
     }
 
+    // --- Second audit 2026-11-27 (x402-reviewer) --------------------------------------------------------------
+
+    public function testThePaidMessageCarriesNoStaleContentLength(): void
+    {
+        $request = self::ask();
+        $request = $request->withHeader('Content-Length', (string) $request->getBody()->getSize());
+        $this->buyer(Budget::usd('eip155:84532', '0.05'))->sendRequest($request);
+        $paid = $this->sent[1];
+        $length = $paid->getHeaderLine('Content-Length');
+        self::assertTrue('' === $length || (int) $length === \strlen((string) $paid->getBody()), "Content-Length $length");
+    }
+
+    public function testAnOfferWithoutAPaymentStatusIsReturnedQuietly(): void
+    {
+        $offer = self::offer([]);
+        $offer['status']['message']['metadata'] = ['other' => 1];
+        $budget = Budget::usd('eip155:84532', '0.05');
+        $raised = null;
+        set_error_handler(function (int $no, string $text) use (&$raised): bool {
+            $raised = $text;
+
+            return true;
+        });
+        try {
+            $this->buyer($budget, $this->fake($offer))->sendRequest(self::ask());
+            unset($offer['status']['message']['metadata']);
+            $this->buyer($budget, $this->fake($offer))->sendRequest(self::ask());
+        } finally {
+            restore_error_handler();
+        }
+        self::assertNull($raised);
+        self::assertSame('0', $budget->spent('eip155:84532'));
+    }
+
     public function testTheBuyerBuildsOne(): void
     {
         $client = Buyer::with([new EvmExact(new Signer(self::KEY))], Budget::usd('eip155:84532', '0.05'))->a2a($this->seller(), new Psr17Factory());
