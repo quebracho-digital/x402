@@ -745,6 +745,26 @@ final class X402A2aMiddlewareTest extends TestCase
         self::assertNotSame('completed', $out['result']['status']['state'] ?? null);
     }
 
+    public function testASlowSkillKeepsTheTaskFromASecondPayment(): void
+    {
+        // The task claim lasted only as long as the first signature: a skill slower than that let a second one in.
+        $task = $this->offered();
+        $inner = null;
+        $this->answer = function () use ($task, &$inner): array {
+            if (null === $inner) {
+                $this->now += 120;
+                $inner = self::out($this->middleware()->process($this->pay($task), $this->server()));
+            }
+
+            return ['state' => A2a::COMPLETED, 'parts' => [['text' => 'clean']]];
+        };
+        $outer = self::out($this->middleware()->process($this->pay($task), $this->server()))['result'];
+        self::assertSame('completed', $outer['status']['state']);
+        self::assertSame('IN_PROGRESS', $inner['result']['status']['message']['metadata'][A2a::ERROR] ?? null);
+        self::assertSame(1, $this->settles);
+        self::assertCount(1, $this->runs);
+    }
+
     public function testTheOfferLivesFifteenMinutesByDefault(): void
     {
         self::assertSame(900, X402A2aMiddleware::TTL);
