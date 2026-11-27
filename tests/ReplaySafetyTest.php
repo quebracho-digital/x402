@@ -312,4 +312,58 @@ final class ReplaySafetyTest extends TestCase
         self::assertSame('paid content', (string) $retry->getBody());
         self::assertSame(1, $settles);
     }
+
+    public function testALateRunKeepsItsChargeRecordWhileTheHandlerRuns(): void
+    {
+        // Final audit: the late run wrote 'handling' with the expired signature's TTL (1 s); a slow handler or a crash
+        // lost the only record of the charge. The ledger runs on a clock 700 s behind until the late retry.
+        $off = -700;
+        $clock = function () use (&$off): int {
+            return time() + $off;
+        };
+        $req = Networks::requirements('eip155:84532', '0.01', '0x000000000000000000000000000000000000dEaD');
+        $req['extra']['paymentFlow'] = 'upfront';
+        $f = new Psr17Factory();
+        $settles = 0;
+        $settle = function (array $p, array $r) use (&$settles): array {
+            ++$settles;
+
+            return Settlement::mock()($p, $r);
+        };
+        $ledger = new ClockedLedger($clock);
+        $mw = new X402Middleware([new EvmExact(null, $clock)], static fn (ServerRequestInterface $r) => [$req], static fn (string $k): bool => throw new \LogicException('ledger claims'), $f, $f, $settle, ledger: $ledger);
+        $handler = static fn (int $status, ?\Closure $inside = null): RequestHandlerInterface => new class($status, $inside) implements RequestHandlerInterface {
+            public function __construct(private int $status, private ?\Closure $inside)
+            {
+            }
+
+            public function handle(ServerRequestInterface $request): ResponseInterface
+            {
+                if (null !== $this->inside) {
+                    ($this->inside)();
+                }
+
+                return new Response($this->status, [], 'paid content');
+            }
+        };
+        $required = PaymentHeaders::decode($mw->process(new ServerRequest('POST', 'https://example.test/paid'), $handler(200))->getHeaderLine(PaymentHeaders::REQUIRED));
+        $payment = (new EvmExact(new Signer(self::BUYER), $clock))->pay($required, $required['accepts'][0]);
+        $paid = self::paid($payment);
+        self::assertSame(500, $mw->process($paid, $handler(500))->getStatusCode());
+        $key = Settlement::key($payment, [new EvmExact()]);
+
+        $off = 0;
+        $during = null;
+        $concurrent = null;
+        $slow = function () use (&$off, $ledger, $key, &$during, &$concurrent, $mw, $paid, $handler): void {
+            $off += 30;
+            $during = $ledger->get($key);
+            $concurrent = $mw->process($paid, $handler(200))->getStatusCode();
+        };
+        self::assertSame(200, $mw->process($paid, $handler(200, $slow))->getStatusCode());
+        self::assertNotNull($during, 'the charge record survives a slow late handler');
+        self::assertSame(409, $concurrent, 'a concurrent retry waits (in_progress), it is not told to pay');
+        self::assertSame(1, $settles);
+        self::assertNotNull($ledger->get($key), 'and the delivered answer stays for a replay');
+    }
 }
