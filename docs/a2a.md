@@ -11,7 +11,10 @@ Not offered: streaming, push notifications, task history, authenticated cards.
 Three pieces, all PSR-15:
 
 ```php
-use Quebracho\X402\{A2aServer, AgentCard, CacheTaskStore, X402A2aMiddleware, Networks};
+use Quebracho\X402\{A2aServer, AgentCard, CacheTaskStore, EvmExact, Networks, X402A2aMiddleware};
+
+// $executor implements A2aExecutor; $psr17 is a PSR-17 factory (responses and streams); $pool is a PSR-6 pool;
+// $ledger is a PaymentLedger; $facilitator a Facilitator; $payTo the seller's address.
 
 $card = new AgentCard(
     name: 'Shop agent',
@@ -56,12 +59,13 @@ $paid = new X402A2aMiddleware(
    `x402.payment.error` (`INVALID_SIGNATURE`, `EXPIRED_PAYMENT`, `DUPLICATE_NONCE`, `INVALID_AMOUNT`, …).
 
 A payment buys one task: the same payment on the same task again gets the stored answer; on another task it is a
-duplicate nonce. Only a `COMPLETED` task is charged, so give a priced skill a single call that ends in `COMPLETED` or
-`FAILED`. As in the other middlewares, `extra.paymentFlow = upfront` settles before the executor runs; read
-[Seller](seller.md) before using it.
+duplicate nonce. By default the payment settles after the executor answers, and only a task that ends `A2a::COMPLETED`
+(state `completed`) is charged, so give a priced skill a single call that ends in `A2a::COMPLETED` or `A2a::FAILED`. With
+`extra.paymentFlow = upfront` the payment settles **before** the executor runs and is charged even if the task then
+fails; read [Seller](seller.md) before using it.
 
-A paid run holds its task claim for at least `RUN_CLAIM_TTL` seconds: a skill must finish within it, or a second
-payment could take the task. The same applies to a cancel (`CANCEL_CLAIM_TTL`).
+A paid run holds its task claim for at least `RUN_CLAIM_TTL` seconds (600): a skill must finish within it, or a second
+payment could take the task. A cancel holds the claim at most `CANCEL_CLAIM_TTL` seconds (600) and must finish within it.
 
 ### Hooks
 
@@ -80,7 +84,9 @@ By name, as in the HTTP and MCP middlewares: `verify`, `resource`, `lookup`, `ev
 `PayingA2aClient` is a PSR-18 client you put under any A2A JSON-RPC client:
 
 ```php
-use Quebracho\X402\{PayingA2aClient, Budget};
+use Quebracho\X402\{Budget, EvmExact, PayingA2aClient};
+
+// $http is a PSR-18 client that does not follow redirects; $signer is the buyer's Signer; $budget a Budget.
 
 $client = new PayingA2aClient($http, [new EvmExact($signer)], $budget, $psr17);
 ```

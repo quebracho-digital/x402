@@ -1,6 +1,6 @@
 # Upgrading
 
-## Unreleased
+## From 0.6.0 to 0.7.0
 
 - **A2A, new.** `AgentCard`, `A2aServer`, `X402A2aMiddleware`, `CacheTaskStore` (seller) and `PayingA2aClient`
   (buyer), A2A 0.3 and 1.0, x402 v2 only. Nothing existing changes; see [docs/a2a.md](docs/a2a.md).
