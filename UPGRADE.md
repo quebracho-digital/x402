@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **A2A, new.** `AgentCard`, `A2aServer`, `X402A2aMiddleware`, `CacheTaskStore` (seller) and `PayingA2aClient`
+  (buyer), A2A 0.3 and 1.0, x402 v2 only. Nothing existing changes; see [docs/a2a.md](docs/a2a.md).
 - **An upfront charge is delivered after its signature expired.** In the released library a payment charged
   before the handler (`extra.paymentFlow = upfront`) whose handler failed could not be delivered once its
   `validBefore` passed: the time check ran before the ledger was read, so the buyer paid and got 402 or

@@ -85,6 +85,7 @@ allowlist of sellers and timeouts: [docs/buyer.md](docs/buyer.md).
 | Guide | What is in it |
 |---|---|
 | [docs/seller.md](docs/seller.md) | hooks, payment ledger, events and logs, facilitators, MCP, job mode |
+| [docs/a2a.md](docs/a2a.md) | A2A 0.3 and 1.0: the agent card, a paid skill, paying a task in band |
 | [docs/buyer.md](docs/buyer.md) | budget, seller allowlist, timeouts |
 | [docs/networks.md](docs/networks.md) | built-in networks, adding an EVM chain |
 | [docs/screening.md](docs/screening.md) | OFAC (on by default), more lists, listeners |
