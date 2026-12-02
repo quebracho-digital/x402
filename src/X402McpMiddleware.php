@@ -166,7 +166,8 @@ final class X402McpMiddleware implements MiddlewareInterface
             return $this->required($id, $accepts, $resource, 'invalid_payment_requirements');
         }
         $payer = null !== $this->payer ? fn (string $from): ?string => ($this->payer)($params, $from) : null;
-        $sale = $this->sale($payment, $req, $payer, null !== $this->duration ? ($this->duration)($params) : 0);
+        // Bound to the tool: a payment for one tool is not replayed on another with the same offer.
+        $sale = $this->sale($payment, $req, $payer, null !== $this->duration ? ($this->duration)($params) : 0, 'mcp://tool/'.$params['name']);
         $keep = !X402Middleware::sensitive($this->sensitive, $params);
         $run = null;
         $reason = null;
@@ -360,15 +361,15 @@ final class X402McpMiddleware implements MiddlewareInterface
         return $settled['response'] ?? $this->required($id, $accepts, $resource, 'already_settled');
     }
 
-    private function sale(array $payment, array $req, ?\Closure $payer, int $duration): Sale
+    private function sale(array $payment, array $req, ?\Closure $payer, int $duration, string $tool): Sale
     {
         if (null === $this->ledger) {
-            return new Sale($this->schemes, $this->claim, $this->settle, $this->events, $this->verify, $this->release, $payment, $req, $payer, $duration, ofac: $this->ofac);
+            return new Sale($this->schemes, $this->claim, $this->settle, $this->events, $this->verify, $this->release, $payment, $req, $payer, $duration, ofac: $this->ofac, resource: $tool);
         }
         $ledger = $this->ledger;
         $ttl = Settlement::ttl($payment, [], $this->schemes);
 
-        return new Sale($this->schemes, fn (string $key): bool => $ledger->claim($key, $ttl), $this->settle, $this->events, $this->verify, fn (string $key) => $ledger->release($key), $payment, $req, $payer, $duration, ofac: $this->ofac);
+        return new Sale($this->schemes, fn (string $key): bool => $ledger->claim($key, $ttl), $this->settle, $this->events, $this->verify, fn (string $key) => $ledger->release($key), $payment, $req, $payer, $duration, ofac: $this->ofac, resource: $tool);
     }
 
     /**

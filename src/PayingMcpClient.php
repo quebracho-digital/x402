@@ -116,7 +116,7 @@ final class PayingMcpClient implements ClientInterface
             try {
                 $payment = $scheme->pay($required, $req);
                 $call['params']['_meta'][X402McpMiddleware::PAYMENT] = $payment;
-                $paid = $request->withBody($this->streams->createStream(json_encode($call, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)));
+                $paid = $request->withBody($this->streams->createStream(json_encode($call, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)))->withoutHeader('Content-Length');
             } catch (\Throwable $e) {
                 // Never left this process: a failed signature spends nothing.
                 $this->budget->release($req);

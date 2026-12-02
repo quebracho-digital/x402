@@ -26,8 +26,21 @@ final class Sale
     public const int MAX_BODY = Settlement::MAX_BODY;
     public const string RUN = Settlement::RUN;
 
+    /**
+     * The headers of an answer that are stored and replayed, by name (matched without case). Anything else
+     * (Set-Cookie, Authorization, a header of the first buyer's session) never leaves the first delivery.
+     */
+    public const array REPLAY_HEADERS = ['Content-Type', 'Content-Language', 'Content-Disposition', 'Content-Location', 'Cache-Control', 'Last-Modified', 'ETag', 'Link'];
+
+    /** The key of a stored state that marks its `purchase` fingerprint as bound to the resource (method and path, or tool). */
+    public const string BOUND = 'bound';
+    /** The key of a stored state that holds the fingerprint of the exact payment it was admitted for (see stored()). */
+    public const string PAYMENT = 'payment';
+
     private ?AddressCheck $check = null;
     private bool $claimed = false;
+    /** Whether the state read for this payment says money moved (or the late path served it): every write of its key then lives REFERENCED_TTL at least. */
+    private bool $moved = false;
     /** The ledger whose run claim this sale holds, until endRun(). */
     private ?PaymentLedger $running = null;
     /**
@@ -51,6 +64,8 @@ final class Sale
         private readonly ?\Closure $payer = null,
         private readonly int $duration = 0,
         private readonly ?OfacSdn $ofac = null,
+        /** What the payment buys besides the offer: the request's method and path (HTTP) or the tool (MCP). Empty: not bound. */
+        private readonly string $resource = '',
     ) {
     }
 
@@ -118,23 +133,40 @@ final class Sale
      */
     public function stored(PaymentLedger $ledger, ?\Closure $lookup): ?array
     {
-        if (null !== $this->scheme()->verify($this->payment, $this->req)) {
-            return null;
-        }
+        $expired = null !== $this->scheme()->verify($this->payment, $this->req);
         $key = $this->key();
         $state = $ledger->get($key);
+        // A payment that no longer verifies is read only against a state of this very payment. Verify is a pure
+        // function of payment, offer and time, and the key (payer + nonce) does not cover the signature, so a
+        // state is trusted past the time window only when it holds the fingerprint of these exact bytes, which
+        // were verified when the state was written; an unmarked state or a different payload (a forged
+        // signature on a spent nonce) is treated as no state, and the caller refuses it with verify's reason.
+        // A state of another purchase, one that only claims, or one that is gone is not served.
+        if ($expired && (null === $state || 'claimed' === ($state['status'] ?? null) || !$this->samePurchase($state) || !$this->samePayment($state))) {
+            return null;
+        }
+        if (null !== $state && 'claimed' !== ($state['status'] ?? null) && !$this->samePurchase($state)) {
+            return ['refuse' => 'already_settled'];
+        }
+        // The late path, or a state past 'claimed': the charge record must outlive the signature's validity.
+        $this->moved = null !== $state && ($expired || 'claimed' !== ($state['status'] ?? null));
         $answer = null === $state ? null : $this->classify($ledger, $key, $state, $lookup);
         if (!isset($answer['run'])) {
             return $answer;
         }
         // Charged upfront, never delivered: of N concurrent retries one runs the handler, the rest wait.
-        if (!$ledger->claim(self::RUN.$key, Settlement::ttl($this->payment, [], $this->schemes))) {
+        if (!$ledger->claim(self::RUN.$key, $this->lived(Settlement::ttl($this->payment, [], $this->schemes)))) {
             return ['refuse' => 'in_progress'];
         }
         $this->running = $ledger;
         try {
             // Read again under the claim: a retry that finished between our read and our claim already ran it.
             $state = $ledger->get($key);
+            if (null !== $state && 'claimed' !== ($state['status'] ?? null) && !$this->samePurchase($state)) {
+                $this->endRun();
+
+                return ['refuse' => 'already_settled'];
+            }
             $answer = null === $state ? null : $this->classify($ledger, $key, $state, $lookup);
         } catch (\Throwable $e) {
             $this->endRun();
@@ -260,18 +292,38 @@ final class Sale
     /**
      * Records this payment's outcome. A settled state becomes 'delivered' when $response is kept.
      *
-     * @param array<string, mixed> $state status ('settled' or 'pending'), receipt, and any extra field
+     * @param array<string, mixed> $state   status ('settled' or 'pending'), receipt, and any extra field
+     * @param int                  $atLeast seconds the state lives at least (a charge not yet delivered outlives its signature)
      */
-    public function remember(PaymentLedger $ledger, array $state, ?ResponseInterface $response = null): void
+    public function remember(PaymentLedger $ledger, array $state, ?ResponseInterface $response = null, int $atLeast = 0): void
     {
         $kept = self::capture($response);
         if (null !== $kept) {
             $state['response'] = $kept;
             $state['status'] = 'settled' === $state['status'] ? 'delivered' : $state['status'];
         }
+        $state['purchase'] = $this->purchase();
+        $state[self::PAYMENT] = $this->paymentFingerprint();
+        if ('' !== $this->resource) {
+            $state[self::BOUND] = true;
+        }
+        // Charged and not delivered (upfront, handler failed): the money moved, so the state outlives the
+        // signature, which stored() then serves to the same payment bytes. Never shorter than the caller asks.
+        if ('settled' === $state['status'] && false === ($state['handler_ran'] ?? null)) {
+            $atLeast = max($atLeast, Settlement::REFERENCED_TTL);
+        }
         $key = $this->key();
-        $ledger->put($key, $state, Settlement::ttl($this->payment, $state, $this->schemes));
+        $ledger->put($key, $state, $this->lived(max($atLeast, Settlement::ttl($this->payment, $state, $this->schemes))));
         $this->track($ledger, $key, $state);
+    }
+
+    /**
+     * A TTL, floored at REFERENCED_TTL once this sale knows money moved for the payment: an expired signature's
+     * 1 s must not shorten the charge record, the run claim or the delivered answer.
+     */
+    private function lived(int $ttl): int
+    {
+        return $this->moved ? max($ttl, Settlement::REFERENCED_TTL) : $ttl;
     }
 
     /**
@@ -365,6 +417,79 @@ final class Sale
         return Settlement::key($this->payment, $this->schemes);
     }
 
+    /**
+     * What this request buys: the seller's offer, not just the nonce. A state may authorize a delivery or a
+     * handler run only for the purchase it was recorded for; the key stays nonce-based for anti-replay.
+     *
+     * @param string $resource what was bought with the offer (method and path, or tool); a payment made for one
+     *                         resource is not replayed on another that has the same offer
+     */
+    public static function purchaseFingerprint(array $req, string $resource = ''): string
+    {
+        $extra = $req['extra'] ?? null;
+        if (\is_array($extra)) {
+            ksort($extra);
+        }
+
+        $bound = [
+            'scheme' => $req['scheme'] ?? null,
+            'network' => $req['network'] ?? null,
+            'asset' => $req['asset'] ?? null,
+            'payTo' => $req['payTo'] ?? null,
+            'amount' => $req['amount'] ?? null,
+            'extra' => $extra,
+        ];
+        // Only when given: the call without a resource keeps the value it always had.
+        if ('' !== $resource) {
+            $bound['resource'] = $resource;
+        }
+
+        return hash('sha256', json_encode($bound, JSON_THROW_ON_ERROR));
+    }
+
+    /** A hash of the payment's exact bytes (what the buyer signed and sent), not of its identity: Settlement::key() ignores the signature. */
+    private function paymentFingerprint(): string
+    {
+        return hash('sha256', json_encode([$this->payment['accepted'] ?? null, $this->payment['payload'] ?? null], JSON_THROW_ON_ERROR));
+    }
+
+    /**
+     * @param array<string, mixed> $state
+     */
+    private function samePayment(array $state): bool
+    {
+        $stored = $state[self::PAYMENT] ?? null;
+
+        return \is_string($stored) && hash_equals($stored, $this->paymentFingerprint());
+    }
+
+    private function purchase(): string
+    {
+        return self::purchaseFingerprint($this->req, $this->resource);
+    }
+
+    /**
+     * A state without a purchase is refused, except 'claimed': that one authorizes no delivery. A state without
+     * the BOUND marker was written by the previous release, whose fingerprint covers the offer only: it is
+     * compared as that (or as the bound one, which is stricter), for this release (ROADMAP: removed in the next major). One with the marker must match
+     * the fingerprint bound to the resource.
+     *
+     * @param array<string, mixed> $state
+     */
+    private function samePurchase(array $state): bool
+    {
+        $stored = $state['purchase'] ?? null;
+        if (!\is_string($stored)) {
+            return false;
+        }
+        if (hash_equals($stored, $this->purchase())) {
+            return true;
+        }
+
+        // Legacy: only a state with no marker may match the offer alone.
+        return true !== ($state[self::BOUND] ?? null) && hash_equals($stored, self::purchaseFingerprint($this->req));
+    }
+
     private function scheme(): Scheme
     {
         return current(array_filter($this->schemes, fn (Scheme $s) => $s->supports($this->req['network'])))
@@ -417,7 +542,7 @@ final class Sale
             $state['handler_ran'] = false;
         }
         $state['status'] = isset($state['response']) ? 'delivered' : 'settled';
-        $ledger->put($key, $state, Settlement::ttl($this->payment, $state, $this->schemes));
+        $ledger->put($key, $state, $this->lived(Settlement::ttl($this->payment, $state, $this->schemes)));
         $this->track($ledger, $key, $state);
 
         return $this->answer($state);
@@ -442,7 +567,29 @@ final class Sale
     }
 
     /**
-     * The body is kept as base64 (JSON-safe) and only when it is a 2xx of at most MAX_BODY bytes.
+     * The headers a stored answer may replay: those of REPLAY_HEADERS, whatever the case of their name.
+     *
+     * @param array<array-key, mixed> $headers name => value
+     *
+     * @return array<string, string>
+     */
+    public static function replayable(array $headers): array
+    {
+        $allowed = array_map('strtolower', self::REPLAY_HEADERS);
+        $kept = [];
+        foreach ($headers as $name => $value) {
+            if (\in_array(strtolower((string) $name), $allowed, true) && \is_string($value)) {
+                $kept[(string) $name] = $value;
+            }
+        }
+
+        return $kept;
+    }
+
+    /**
+     * The body is kept as base64 (JSON-safe) and only when it is a 2xx of at most MAX_BODY bytes, and only when
+     * replaying it is faithful: not compressed, not a range, not varying by anything but Accept-Encoding
+     * (the replay answers the retry, whatever it asked for), and carrying only REPLAY_HEADERS.
      *
      * @return ?array{status: int, headers: array<string, string>, body: string}
      */
@@ -452,6 +599,13 @@ final class Sale
             return null;
         }
         $body = $response->getBody();
+        if (206 === $response->getStatusCode() || $response->hasHeader('Content-Range') || $response->hasHeader('Content-Encoding')) {
+            return null;
+        }
+        $vary = trim($response->getHeaderLine('Vary'));
+        if ('' !== $vary && 'accept-encoding' !== strtolower($vary)) {
+            return null;
+        }
         if (!$body->isSeekable() || (null !== $body->getSize() && $body->getSize() > self::MAX_BODY)) {
             return null;
         }
@@ -464,7 +618,7 @@ final class Sale
 
         return [
             'status' => $response->getStatusCode(),
-            'headers' => array_map(static fn (array $values) => implode(', ', $values), $response->getHeaders()),
+            'headers' => self::replayable(array_map(static fn (array $values) => implode(', ', $values), $response->getHeaders())),
             'body' => base64_encode($text),
         ];
     }

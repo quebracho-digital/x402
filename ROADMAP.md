@@ -5,6 +5,20 @@ Developed in github.com/quebracho-digital/x402, which feeds
 
 ## Done
 
+- Fixed a bug of the released library: an upfront charge whose handler failed is delivered on a retry after
+  its signature expired (`Sale::stored()`, `Sale::PAYMENT`). The A2A cancel claim lasts `Settlement::TTL`
+  (`X402A2aMiddleware::CANCEL_CLAIM_TTL`); the server's cancel must finish within it.
+- A replayed answer carries only an allowlist of headers (`Sale::REPLAY_HEADERS`, also applied by
+  `Settlement::restore`) and answers with `Content-Encoding`, a `Vary` other than `Accept-Encoding`
+  or a range are not stored.
+- A stored state is bound to the method and resource too (`Sale::purchaseFingerprint($req, $resource)`):
+  method + path + query for HTTP, `mcp://tool/<name>` for MCP.
+- EURC beside USDC on Arc mainnet: `Networks::USD`/`EUR`/`CURRENCIES`, `currencies()`, `token()`, and
+  `requirements(..., currency:)`; EURC is screened by `TokenBlacklist`.
+- Concordium `exact` (experimental): `ConcordiumExact`, the gRPC-web node and
+  `ConcordiumFacilitator`, with a finalized sponsored testnet transfer
+  (2026-11-23). The audit fixed the shared ledger binding, canonical addresses
+  and upfront offers; release 0.6.0.
 - Budget release by the chain, deferred screening, and strict NEAR screening (D8).
 - Solana devnet (`SolanaExact`, offline verify; G6).
 - An index of open payments in `PaymentLedger` (`open`, `openKeys`, `close`) for a reconciler (D20).
@@ -16,6 +30,11 @@ Developed in github.com/quebracho-digital/x402, which feeds
 
 ## Open
 
+- [ ] Next major: remove the legacy path of `Sale::samePurchase()` that compares a state without `Sale::BOUND`
+  with the offer-only fingerprint.
+- [ ] Concordium out of experimental: validate on a deployment single-node
+  finalization, the status-hash fallback and the offline-only verify, then
+  mainnet; PLT tokens after that.
 - [ ] Send the client one generic rejection code and keep the detail (which list) in the log.
 - [ ] Separate allowlists for the payer and payTo roles.
 - [ ] Verify the EIP-712 domains of USDC on Ethereum Sepolia, Avalanche Fuji and Polygon Amoy.
@@ -26,6 +45,29 @@ Developed in github.com/quebracho-digital/x402, which feeds
 - [ ] `HttpFacilitator::checkSettle` and `Budget::reclaim` still read EIP-3009 fields themselves; route them through the scheme once it can be tested against a live facilitator.
 - [ ] Casper offers in the paying clients: `CasperExact` implements `VetsOffers` (#5).
 - [ ] Nano: `NanoExact` implements `VetsOffers`, so the paying clients cap what a wallet may send; today `$send` is the only gate on the buyer side.
+
+From [sandermuller/php-x402](https://github.com/SanderMuller/php-x402) 0.8.0,
+compared on 2026-11-26:
+
+- [ ] Buyer wallets that keep the key out of PHP: a KMS signer (AWS KMS: DER to
+  r,s, low-s, recovering `v`) and HD wallets (BIP-32).
+- [ ] `upto` scheme and Permit2, for amounts known after the work and tokens
+  without EIP-3009. `upto` only pays off if it settles after the handler (job
+  mode), not before it as there.
+- [ ] Contract signatures: ERC-6492 and smart wallets (EIP-1271).
+- [ ] A per-request "charge or not" predicate beside `$price`; it must fail
+  closed (there, `shouldEnforce` serves free when it says no).
+- [ ] Facilitators that settle asynchronously: answer `202` with an id to poll
+  instead of `409 settlement_pending`; a settle result cannot be both a success
+  and pending.
+- [ ] One enum of error reasons, for the generic rejection code above.
+- [ ] Facilitator discovery (Bazaar `/discovery/resources`) for the buyer.
+- [ ] A `bin/x402 decode` CLI for the three headers.
+- [ ] `MockFacilitator` able to refuse, leave pending and fail, as their
+  `FakeFacilitator` does; a builder for `PAYMENT-REQUIRED` in tests.
+- [ ] Optional `ext-secp256k1` fast path for signature recovery.
+- [ ] Check that `PriceList` fails closed on a PCRE error, and that a listener
+  throwing on an error path never hides the original exception.
 
 ## Notes
 

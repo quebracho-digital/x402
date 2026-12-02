@@ -110,6 +110,50 @@ final class Networks
             'rpc' => 'https://api.devnet.solana.com',
             'explorer' => 'https://explorer.solana.com/tx/',
         ],
+        // Concordium, in native CCD (the exact scheme also supports PLTs; this library only signs CCD).
+        // The sponsor that pays the fee is per offer (`extra.feePayer`), set by ConcordiumExact when the
+        // seller builds it. Prices are in CCD, never in dollars: use requirementsInToken().
+        'ccd:4221332d34e1694168c2a0c0b3fd0f27' => [
+            'label' => 'Concordium testnet (CCD)',
+            'asset' => 'CCD',
+            'decimals' => ConcordiumExact::DECIMALS,
+            'extra' => [],
+            'rpc' => 'https://grpc.testnet.concordium.com:20000',
+            'explorer' => 'https://ccdexplorer.io/testnet/transaction/',
+        ],
+        'ccd:9dd9ca4d19e9393877d2c44b70f89acb' => [
+            'label' => 'Concordium (CCD)',
+            'asset' => 'CCD',
+            'decimals' => ConcordiumExact::DECIMALS,
+            'extra' => [],
+            'rpc' => 'https://grpc.mainnet.concordium.com:20000',
+            'explorer' => 'https://ccdexplorer.io/mainnet/transaction/',
+        ],
+    ];
+
+    /** The currency every network's built-in token is priced in. */
+    public const string USD = 'USD';
+
+    /** Euros, where a network has a euro stablecoin (see EXTRA_TOKENS). */
+    public const string EUR = 'EUR';
+
+    /** Every currency a price can be in; a network takes the ones in currencies(). */
+    public const array CURRENCIES = [self::USD, self::EUR];
+
+    /**
+     * The tokens a network takes besides its USD one (the one in ALL): CAIP-2 network => currency => token.
+     *
+     * Arc mainnet's EURC was read from the chain on 2026-11-27 (rpc.mainnet.arc.io, chain id 0x13b2): name()
+     * "EURC", version() "2", decimals() 6, EIP-3009 authorizationState() answers.
+     */
+    public const array EXTRA_TOKENS = [
+        'eip155:5042' => [
+            self::EUR => [
+                'asset' => '0xbEf5f6d51CB62b58e6A8f77868681825C6fe21c1',
+                'decimals' => 6,
+                'extra' => ['name' => 'EURC', 'version' => '2'],
+            ],
+        ],
     ];
 
     /**
@@ -256,6 +300,39 @@ final class Networks
     }
 
     /**
+     * The currencies a network takes, the dollar first.
+     *
+     * @return list<string>
+     *
+     * @throws \InvalidArgumentException
+     *                                   Unknown network
+     */
+    public static function currencies(string $network): array
+    {
+        self::get($network);
+
+        return [self::USD, ...array_keys(self::EXTRA_TOKENS[$network] ?? [])];
+    }
+
+    /**
+     * A network's token in a currency: asset, decimals and the EIP-712 domain in `extra`.
+     *
+     * @return array{asset: string, decimals: int, extra: array<string, string>}
+     *
+     * @throws \InvalidArgumentException
+     *                                   Unknown network, or a currency the network does not take
+     */
+    public static function token(string $network, string $currency): array
+    {
+        $usd = self::get($network);
+        if (self::USD === $currency) {
+            return ['asset' => $usd['asset'], 'decimals' => $usd['decimals'], 'extra' => $usd['extra']];
+        }
+
+        return self::EXTRA_TOKENS[$network][$currency] ?? throw new \InvalidArgumentException(\sprintf('%s does not take "%s": it takes %s.', $network, $currency, implode(', ', self::currencies($network))));
+    }
+
+    /**
      * Fails when a network cannot be sold on: unknown, or verified by none of the schemes. For a deploy check,
      * so a mistyped network fails there and not on the first paid request.
      *
@@ -285,27 +362,30 @@ final class Networks
     /**
      * One PaymentRequirements for a price in dollars.
      *
-     * @param iterable<Scheme> $schemes your own schemes, for a chain family the library does not ship
+     * @param iterable<Scheme> $schemes  your own schemes, for a chain family the library does not ship
+     * @param string           $currency one of CURRENCIES the network takes (currencies()); the price is in it, no exchange rate
      *
      * @throws \InvalidArgumentException
-     *                                   Unknown network, a payTo that is no address there, or a price the token cannot represent
+     *                                   Unknown network or currency, a payTo that is no address there, or a price the token cannot represent
      */
-    public static function requirements(string $network, string $usd, string $payTo, int $timeout = self::TIMEOUT, iterable $schemes = []): array
+    public static function requirements(string $network, string $usd, string $payTo, int $timeout = self::TIMEOUT, iterable $schemes = [], string $currency = self::USD): array
     {
-        return self::offer($network, $usd, $payTo, $timeout, false, $schemes);
+        return self::offer($network, $usd, $payTo, $timeout, false, $schemes, $currency);
     }
 
     /**
-     * One PaymentRequirements for an amount of a Casper token, in the token's own units.
+     * One PaymentRequirements for an amount of a token, in the token's own units.
      *
-     * The wCSPR on Casper is not worth a dollar, so a price in dollars would be
-     * charged in CSPR: `requirements()` refuses it, and a seller prices in the
-     * token here ('1.5' is 1.5 CSPR). The offer is `upfront`: settle before the handler.
+     * Casper's wCSPR and Concordium's CCD are not worth a dollar, so a price in
+     * dollars would be charged as if they were: a seller prices in the token here
+     * ('1.5' is 1.5 wCSPR or CCD). On Casper the offer is `upfront`: settle before
+     * the handler. On Concordium the scheme adds the facilitator as `extra.feePayer`
+     * and the seller must pass its ConcordiumExact built with that account.
      *
      * @param iterable<Scheme> $schemes your own schemes, for a chain family the library does not ship
      *
      * @throws \InvalidArgumentException
-     *                                   Not a Casper network, or an amount the token cannot represent
+     *                                   Not a token-priced network, or an amount the token cannot represent
      */
     public static function requirementsInToken(string $network, string $amount, string $payTo, int $timeout = self::TIMEOUT, iterable $schemes = []): array
     {
@@ -315,13 +395,13 @@ final class Networks
     /**
      * @param iterable<Scheme> $schemes
      */
-    private static function offer(string $network, string $usd, string $payTo, int $timeout, bool $inToken, iterable $schemes): array
+    private static function offer(string $network, string $usd, string $payTo, int $timeout, bool $inToken, iterable $schemes, string $currency = self::USD): array
     {
-        $token = self::get($network);
-        // A scheme whose offers are its own (Casper: priced in the token, settled upfront) shapes or refuses this one.
+        $token = self::token($network, $currency);
+        // A scheme whose offers are its own (Casper, Concordium: priced in the token) shapes or refuses this one.
         $shaper = Schemes::find($network, $schemes, ShapesOffers::class);
         if (null === $shaper && $inToken) {
-            throw new \InvalidArgumentException("requirementsInToken() is for Casper networks, not $network.");
+            throw new \InvalidArgumentException("requirementsInToken() is for token-priced networks (Casper, Concordium), not $network.");
         }
         $extra = $shaper?->offerExtra($network, $timeout, $inToken) ?? [];
         // The network's scheme says what an address is there (AddressForm); one that does not say is not checked.
