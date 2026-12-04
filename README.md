@@ -1,5 +1,14 @@
 # quebracho/x402
 
+[![Packagist version](https://img.shields.io/packagist/v/quebracho/x402)](https://packagist.org/packages/quebracho/x402)
+[![PHP 8.3+](https://img.shields.io/badge/PHP-8.3%2B-777BB4?logo=php&logoColor=white)](https://www.php.net/)
+[![x402](https://img.shields.io/badge/payments-x402-2F6FEB)](https://www.x402.org/)
+[![PSR-15 and PSR-18](https://img.shields.io/badge/PSR-15%20%C2%B7%2018-777BB4)](https://www.php-fig.org/psr/)
+![No framework](https://img.shields.io/badge/framework-none-lightgrey)
+[![PHPStan level 6](https://img.shields.io/badge/PHPStan-level%206-4F5B93)](phpstan.dist.neon)
+[![CI: ci](https://img.shields.io/github/actions/workflow/status/quebracho-digital/x402/ci.yml?branch=main&label=ci)](https://github.com/quebracho-digital/x402/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
 [x402](https://www.x402.org/) payments for PHP: sign and verify payments, a
 PSR-15 middleware for sellers and a PSR-18 client for buyers. No framework. MIT.
 
