@@ -53,6 +53,10 @@ facilitator, claim, run the handler, settle only on 2xx, answer with
 the answer to a retry. `Facilitators::from('mock', …)` is mock mode (real
 verification, nothing moves), never the default. `Seller` only names the
 options: `new X402Middleware(...)` takes the same ones by position.
+Give the facilitator's `$psr18` a timeout: PSR-18 has none, and a
+settlement that never answers holds the request for as long as the client
+waits. In the default flow the handler runs before the settlement; use
+`extra.paymentFlow = 'upfront'` for a handler with an effect you cannot undo.
 
 ```mermaid
 flowchart TD
@@ -86,7 +90,9 @@ $client = Buyer::with([new EvmExact(new Signer($testnetKey))], Budget::usd('eip1
     ->http($psr18);   // $psr18 must not follow redirects
 ```
 
-It pays a `402` once and retries. For MCP use `->mcp($psr18, $psr17)`. Budget,
+It pays a `402` once and retries, and hands back the `Response` as it
+came: a `200` that still carries a payment request is not the resource, so
+the code reading it must check. For MCP use `->mcp($psr18, $psr17)`. Budget,
 allowlist of sellers and timeouts: [docs/buyer.md](docs/buyer.md).
 
 ## Guides
