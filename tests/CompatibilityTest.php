@@ -303,8 +303,10 @@ final class CompatibilityTest extends TestCase
                 $problems[] = "constante $name eliminada";
             } elseif (\in_array([$fqn, $name], [[Networks::class, 'ALL'], [TokenBlacklist::class, 'TOKENS']], true) && \is_array($rc->getConstant($name))) {
                 // Networks::ALL and TokenBlacklist::TOKENS may gain entries (a new chain or token is an addition); every entry of the release must stay as it was. Other tables are strict.
+                // An entry's 'rpc' is where to reach the chain, not part of the API: a provider that moves (Arc testnet, 2026-12-11) must be followed.
+                $operational = static fn (mixed $entry): mixed => \is_array($entry) ? array_diff_key($entry, ['rpc' => true]) : $entry;
                 foreach ($c['value'] as $key => $value) {
-                    if (($rc->getConstant($name)[$key] ?? null) !== $value) {
+                    if ($operational($rc->getConstant($name)[$key] ?? null) !== $operational($value)) {
                         $problems[] = "constante $name: la entrada $key cambió o desapareció";
                     }
                 }

@@ -61,7 +61,8 @@ final class Networks
             'asset' => '0x3600000000000000000000000000000000000000',
             'decimals' => 6,
             'extra' => ['name' => 'USDC', 'version' => '2'],
-            'rpc' => 'https://rpc.testnet.arc.network',
+            // rpc.testnet.arc.network stopped resolving; rpc.testnet.arc.io answers eth_chainId 0x4cef52 (checked 2026-12-11).
+            'rpc' => 'https://rpc.testnet.arc.io',
             'explorer' => 'https://testnet.arcscan.app/tx/',
         ],
         // ponytail: addresses and EIP-712 domains below are unverified against
