@@ -205,7 +205,7 @@ final class Bazaar
     private static function described(?array $input, mixed $example, array $generic): array
     {
         if (null === $input) {
-            return [$generic, $example];
+            return [$generic, null !== $example && self::fits($example, $generic) ? self::shaped($example, $generic) : null];
         }
         $input = self::local($input);
         if (null === $input || (null !== $example && !self::fits($example, $input))) {

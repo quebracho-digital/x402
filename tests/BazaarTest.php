@@ -24,6 +24,8 @@ final class BazaarTest extends TestCase
         yield 'POST without example' => [Bazaar::http('POST', self::TEXT)];
         yield 'POST with an example that does not fit' => [Bazaar::http('POST', self::TEXT, ['words' => 'hello'])];
         yield 'POST with nothing' => [Bazaar::http('POST')];
+        yield 'POST with an example and no schema' => [Bazaar::http('POST', example: ['url' => 'https://example.com'])];
+        yield 'POST of text with an object for an example' => [Bazaar::http('POST', example: ['a' => 1], bodyType: 'text')];
         yield 'POST of text' => [Bazaar::http('POST', bodyType: 'text')];
         yield 'GET with parameters' => [Bazaar::http('GET', ['type' => 'object', 'properties' => ['q' => ['type' => 'string']]], ['q' => 'acme'])];
         yield 'GET described, no example' => [Bazaar::http('GET', ['type' => 'object', 'properties' => ['q' => ['type' => 'string']]])];
