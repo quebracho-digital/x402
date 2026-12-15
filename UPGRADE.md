@@ -1,5 +1,13 @@
 # Upgrading
 
+## Next release (after 0.7.2)
+
+- **The 402 can carry extensions, `bazaar` first.** `X402Middleware`, `X402McpMiddleware` and `Seller::http()` /
+  `Seller::mcp()` take an optional `extensions:` closure, last among their parameters, so existing calls do not
+  change. `Bazaar::http()` and `Bazaar::mcp()` build the `bazaar` extension (an example call and the JSON Schema
+  it fits) for a facilitator's discovery; see [docs/seller.md](docs/seller.md#discovery-bazaar). Without it the
+  402 is the same as before.
+
 ## From 0.6.0 to 0.7.1
 
 0.7.0 on Packagist is the 0.6.0 code (a tag moved by mistake and Packagist keeps its first reference); use 0.7.1 or later.

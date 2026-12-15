@@ -83,6 +83,9 @@ final class X402McpMiddleware implements MiddlewareInterface
      *                                             NULL: the one shipped with the library. Pass new OfacSdn($file) with the file OfacSdn::sync() keeps fresh
      * @param ?Stop                     $stop
      *                                             While its file exists the seller answers payments_paused (JSON-RPC -32000) before verifying or charging anything. NULL: no stop switch
+     * @param ?\Closure                 $extensions
+     *                                             fn(array $params): array — the PaymentRequired's extensions, keyed by
+     *                                             name (Bazaar::mcp() gives the `bazaar` one); NULL: none
      */
     private readonly \Closure $settle;
     private readonly ?\Closure $verify;
@@ -106,6 +109,7 @@ final class X402McpMiddleware implements MiddlewareInterface
         private readonly ?\Closure $sensitive = null,
         private readonly ?OfacSdn $ofac = null,
         private readonly ?Stop $stop = null,
+        private readonly ?\Closure $extensions = null,
     ) {
         $this->settle = Settlement::settler($settle);
         // A facilitator given whole also verifies online, unless the caller passed its own check.
@@ -150,6 +154,8 @@ final class X402McpMiddleware implements MiddlewareInterface
             return $this->json(['jsonrpc' => '2.0', 'id' => $id, 'error' => ['code' => -32602, 'message' => $invalid, 'data' => ['reason' => 'invalid_params']]]);
         }
         $resource = null !== $this->resource ? ($this->resource)($message['params']) : ['url' => 'mcp://tool/'.$message['params']['name']];
+        $extensions = null !== $this->extensions ? ($this->extensions)($message['params']) : [];
+        $extensions = \is_array($extensions) && !array_is_list($extensions) ? $extensions : [];
 
         $payment = $message['params']['_meta'][self::PAYMENT] ?? null;
         if (!is_array($payment)) {
@@ -158,12 +164,12 @@ final class X402McpMiddleware implements MiddlewareInterface
                 return $this->paused($id);
             }
 
-            return $this->required($id, $accepts, $resource, 'Payment required to access this resource');
+            return $this->required($id, $accepts, $resource, $extensions, 'Payment required to access this resource');
         }
         // The offer the buyer says it took, among ours: never its own copy.
         $req = Settlement::offer($accepts, $payment['accepted'] ?? null, $this->schemes);
         if (null === $req) {
-            return $this->required($id, $accepts, $resource, 'invalid_payment_requirements');
+            return $this->required($id, $accepts, $resource, $extensions, 'invalid_payment_requirements');
         }
         $payer = null !== $this->payer ? fn (string $from): ?string => ($this->payer)($params, $from) : null;
         // Bound to the tool: a payment for one tool is not replayed on another with the same offer.
@@ -176,10 +182,10 @@ final class X402McpMiddleware implements MiddlewareInterface
                 $stored = $sale->stored($this->ledger, $this->lookup);
                 if (null !== $stored) {
                     if (isset($stored['refuse'])) {
-                        return $this->required($id, $accepts, $resource, $stored['refuse']);
+                        return $this->required($id, $accepts, $resource, $extensions, $stored['refuse']);
                     }
                     if (!isset($stored['run'])) {
-                        return $this->replay($id, $accepts, $resource, $stored['state']);
+                        return $this->replay($id, $accepts, $resource, $extensions, $stored['state']);
                     }
                     // Paid upfront, tool never ran: run it now, no second settle (the 'handling' record comes before the tool).
                     $run = $stored['run'];
@@ -195,13 +201,13 @@ final class X402McpMiddleware implements MiddlewareInterface
             $reason = null === $run ? $sale->admit() : null;
         } catch (LedgerUnavailableException) {
             // Before the tool: nothing charged, nothing run.
-            return $this->required($id, $accepts, $resource, 'ledger_unavailable');
+            return $this->required($id, $accepts, $resource, $extensions, 'ledger_unavailable');
         }
         if (null !== $reason) {
-            return $this->required($id, $accepts, $resource, $reason);
+            return $this->required($id, $accepts, $resource, $extensions, $reason);
         }
         try {
-            return $this->charge($request, $handler, $sale, $run, $id, $accepts, $resource, $keep);
+            return $this->charge($request, $handler, $sale, $run, $id, $accepts, $resource, $extensions, $keep);
         } finally {
             // After the outcome is written, whatever it was: the next retry finds it.
             $sale->endRun();
@@ -213,7 +219,7 @@ final class X402McpMiddleware implements MiddlewareInterface
      *
      * @param ?array<string, mixed> $run
      */
-    private function charge(ServerRequestInterface $request, RequestHandlerInterface $handler, Sale $sale, ?array $run, mixed $id, array $accepts, array $resource, bool $keep): ResponseInterface
+    private function charge(ServerRequestInterface $request, RequestHandlerInterface $handler, Sale $sale, ?array $run, mixed $id, array $accepts, array $resource, array $extensions, bool $keep): ResponseInterface
     {
         $receipt = $run['receipt'] ?? null;
         if (null === $run && $sale->upfront()) {
@@ -221,7 +227,7 @@ final class X402McpMiddleware implements MiddlewareInterface
             if (!$sale->intend($this->ledger, ['status' => 'settling', 'id' => $id])) {
                 $sale->abandon(null);
 
-                return $this->required($id, $accepts, $resource, 'ledger_unavailable');
+                return $this->required($id, $accepts, $resource, $extensions, 'ledger_unavailable');
             }
             // Switched on since the check in process(): nothing was sent yet, so nothing is.
             if ($this->stop?->engaged()) {
@@ -233,14 +239,14 @@ final class X402McpMiddleware implements MiddlewareInterface
             $receipt = $sale->settle();
             $this->record($sale, $receipt, null, $id, false);
             if (true !== $receipt['success']) {
-                return $this->required($id, $accepts, $resource, $receipt['errorReason']);
+                return $this->required($id, $accepts, $resource, $extensions, $receipt['errorReason']);
             }
         }
         if (null !== $receipt && !$sale->intend($this->ledger, ['status' => 'handling', 'receipt' => $receipt, 'handler_ran' => true, 'id' => $id])) {
             // Charged, the tool did not run: a retry runs it (the stored state still says so).
             $sale->ran(503);
 
-            return $this->required($id, $accepts, $resource, 'ledger_unavailable');
+            return $this->required($id, $accepts, $resource, $extensions, 'ledger_unavailable');
         }
 
         try {
@@ -311,7 +317,7 @@ final class X402McpMiddleware implements MiddlewareInterface
             // that samples); withheld rather than given away unpaid.
             $sale->abandon(200);
 
-            return $this->required($id, $accepts, $resource, 'unexpected_settle_error');
+            return $this->required($id, $accepts, $resource, $extensions, 'unexpected_settle_error');
         }
         // $receipt is the failed one when the settle refused, else the one this answer carries. Upfront, a tool that
         // did not deliver (isError, a JSON-RPC error) is X402Middleware's non-2xx: 'settled' with handler_ran false,
@@ -319,7 +325,7 @@ final class X402McpMiddleware implements MiddlewareInterface
         $this->record($sale, $receipt, $keep && $delivered ? $response : null, $id, $delivered);
         if (isset($settled['receipt'])) {
             // Settled nothing: the spec says return only the payment error.
-            return $this->required($id, $accepts, $resource, $settled['receipt']['errorReason']);
+            return $this->required($id, $accepts, $resource, $extensions, $settled['receipt']['errorReason']);
         }
 
         return $settled['response'];
@@ -353,12 +359,12 @@ final class X402McpMiddleware implements MiddlewareInterface
     /**
      * The stored answer, with this call's id and the stored receipt.
      */
-    private function replay(mixed $id, array $accepts, array $resource, array $state): ResponseInterface
+    private function replay(mixed $id, array $accepts, array $resource, array $extensions, array $state): ResponseInterface
     {
         $receipt = $state['receipt'];
         $settled = $this->rewrite(Settlement::restore($state['response'], $this->responses, $this->streams), $state['id'] ?? null, fn (array $out): array => $this->receipted(array_replace($out, ['id' => $id]), $receipt));
 
-        return $settled['response'] ?? $this->required($id, $accepts, $resource, 'already_settled');
+        return $settled['response'] ?? $this->required($id, $accepts, $resource, $extensions, 'already_settled');
     }
 
     private function sale(array $payment, array $req, ?\Closure $payer, int $duration, string $tool): Sale
@@ -450,9 +456,12 @@ final class X402McpMiddleware implements MiddlewareInterface
         return $this->json(['jsonrpc' => '2.0', 'id' => $id, 'error' => ['code' => -32000, 'message' => 'Payments are paused', 'data' => ['reason' => Stop::REASON]]]);
     }
 
-    private function required(mixed $id, array $accepts, array $resource, string $error): ResponseInterface
+    private function required(mixed $id, array $accepts, array $resource, array $extensions, string $error): ResponseInterface
     {
         $required = ['x402Version' => 2, 'error' => $error, 'resource' => $resource, 'accepts' => array_values($accepts)];
+        if ([] !== $extensions) {
+            $required['extensions'] = $extensions;
+        }
 
         return $this->json(['jsonrpc' => '2.0', 'id' => $id, 'result' => [
             'isError' => true,

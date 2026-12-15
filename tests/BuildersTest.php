@@ -13,6 +13,7 @@ use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Server\RequestHandlerInterface;
+use Quebracho\X402\Bazaar;
 use Quebracho\X402\Budget;
 use Quebracho\X402\Buyer;
 use Quebracho\X402\EvmExact;
@@ -74,6 +75,22 @@ final class BuildersTest extends TestCase
         self::assertInstanceOf(X402Middleware::class, $with->http(static fn () => null));
         $this->expectException(\LogicException::class);
         $bare->mcp(static fn () => null);
+    }
+
+    public function testASellerPassesItsExtensionsToTheMiddleware(): void
+    {
+        $seller = $this->seller()->claims(new FileClaims($this->claimsDir()));
+        $req = Networks::requirements('eip155:84532', '0.01', self::PAY_TO);
+        $bazaar = Bazaar::http('GET');
+
+        $response = $seller->http(static fn () => [$req], extensions: static fn () => $bazaar)->process(new ServerRequest('GET', 'https://shop.test/x'), new class implements RequestHandlerInterface {
+            public function handle(ServerRequestInterface $request): ResponseInterface
+            {
+                return new Response(200);
+            }
+        });
+
+        self::assertSame(json_decode(json_encode($bazaar), true), json_decode((string) $response->getBody(), true)['extensions']);
     }
 
     public function testABuyerPaysASellerEndToEnd(): void

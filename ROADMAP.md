@@ -60,6 +60,7 @@ compared on 2026-11-26:
   instead of `409 settlement_pending`; a settle result cannot be both a success
   and pending.
 - [ ] One enum of error reasons, for the generic rejection code above.
+- [x] The seller's 402 carries the `bazaar` extension (`Bazaar`, `extensions:`), so a facilitator's discovery can catalogue it.
 - [ ] Facilitator discovery (Bazaar `/discovery/resources`) for the buyer.
 - [ ] A `bin/x402 decode` CLI for the three headers.
 - [ ] `MockFacilitator` able to refuse, leave pending and fail, as their

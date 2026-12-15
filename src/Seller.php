@@ -116,10 +116,11 @@ final class Seller
     }
 
     /**
-     * @param \Closure  $price    fn(ServerRequestInterface): ?array, the `accepts` list or NULL when free
-     * @param ?\Closure $resource fn(ServerRequestInterface): array, the 402's resource
+     * @param \Closure  $price      fn(ServerRequestInterface): ?array, the `accepts` list or NULL when free
+     * @param ?\Closure $resource   fn(ServerRequestInterface): array, the 402's resource
+     * @param ?\Closure $extensions fn(ServerRequestInterface): array, the 402's extensions by name (Bazaar::http())
      */
-    public function http(\Closure $price, ?\Closure $resource = null): X402Middleware
+    public function http(\Closure $price, ?\Closure $resource = null, ?\Closure $extensions = null): X402Middleware
     {
         return new X402Middleware(
             $this->schemes,
@@ -137,17 +138,19 @@ final class Seller
             sensitive: $this->sensitive,
             ofac: $this->ofac,
             stop: $this->stop,
+            extensions: $extensions,
         );
     }
 
     /**
-     * @param \Closure|PriceList $price    fn(array $params): ?array, the `accepts` list of a tools/call or NULL when free
-     * @param ?\Closure          $validate fn(array $params): ?string, before any payment is read
-     * @param ?\Closure          $payer    fn(array $params, string $payer): ?string, before the claim
-     * @param ?\Closure          $duration fn(array $params): int, worst-case seconds to the settle; with a PriceList, its own
-     * @param ?\Closure          $resource fn(array $params): array, the PaymentRequired's resource
+     * @param \Closure|PriceList $price      fn(array $params): ?array, the `accepts` list of a tools/call or NULL when free
+     * @param ?\Closure          $validate   fn(array $params): ?string, before any payment is read
+     * @param ?\Closure          $payer      fn(array $params, string $payer): ?string, before the claim
+     * @param ?\Closure          $duration   fn(array $params): int, worst-case seconds to the settle; with a PriceList, its own
+     * @param ?\Closure          $resource   fn(array $params): array, the PaymentRequired's resource
+     * @param ?\Closure          $extensions fn(array $params): array, the PaymentRequired's extensions by name (Bazaar::mcp())
      */
-    public function mcp(\Closure|PriceList $price, ?\Closure $validate = null, ?\Closure $payer = null, ?\Closure $duration = null, ?\Closure $resource = null): X402McpMiddleware
+    public function mcp(\Closure|PriceList $price, ?\Closure $validate = null, ?\Closure $payer = null, ?\Closure $duration = null, ?\Closure $resource = null, ?\Closure $extensions = null): X402McpMiddleware
     {
         return new X402McpMiddleware(
             $this->schemes,
@@ -168,6 +171,7 @@ final class Seller
             sensitive: $this->sensitive,
             ofac: $this->ofac,
             stop: $this->stop,
+            extensions: $extensions,
         );
     }
 

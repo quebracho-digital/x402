@@ -12,6 +12,7 @@ use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Server\RequestHandlerInterface;
+use Quebracho\X402\Bazaar;
 use Quebracho\X402\EvmExact;
 use Quebracho\X402\FileClaims;
 use Quebracho\X402\Networks;
@@ -128,6 +129,18 @@ final class X402McpMiddlewareTest extends TestCase
     {
         $result = self::toolResult($this->middleware()->process($this->paidCall(), $this->handler(sse: true)));
         self::assertTrue($result['_meta'][X402McpMiddleware::PAYMENT_RESPONSE]['success']);
+    }
+
+    public function testPaymentRequiredCarriesTheToolsExtensions(): void
+    {
+        $bazaar = Bazaar::mcp('wisdom', ['type' => 'object', 'properties' => ['topic' => ['type' => 'string']]], 'Wisdom on a topic', ['topic' => 'tea']);
+        $middleware = $this->middleware(hooks: ['extensions' => fn (array $params): array => 'wisdom' === $params['name'] ? $bazaar : []]);
+
+        $required = self::toolResult($middleware->process(self::call('wisdom'), $this->handler()))['structuredContent'];
+
+        self::assertSame(json_decode(json_encode($bazaar), true), $required['extensions']);
+        self::assertSame('wisdom', $required['extensions']['bazaar']['info']['input']['toolName']);
+        self::assertSame(0, $this->runs);
     }
 
     public function testAPayerOnTheSitesOfacListIsRefusedWithoutADispatcherAndNothingRuns(): void

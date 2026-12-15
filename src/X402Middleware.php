@@ -82,6 +82,10 @@ final class X402Middleware implements MiddlewareInterface
      *                                             NULL: the one shipped with the library. Pass new OfacSdn($file) with the file OfacSdn::sync() keeps fresh
      * @param ?Stop                     $stop
      *                                             While its file exists the seller answers payments_paused (503) before verifying or charging anything. NULL: no stop switch
+     * @param ?\Closure                 $extensions
+     *                                             fn(ServerRequestInterface): array — the 402's extensions, keyed by name
+     *                                             (Bazaar::http() gives the `bazaar` one). Called once per priced request,
+     *                                             like $resource; NULL or an empty array: the 402 carries none
      */
     private readonly \Closure $settle;
     private readonly ?\Closure $verify;
@@ -102,6 +106,7 @@ final class X402Middleware implements MiddlewareInterface
         private readonly ?\Closure $sensitive = null,
         private readonly ?OfacSdn $ofac = null,
         private readonly ?Stop $stop = null,
+        private readonly ?\Closure $extensions = null,
     ) {
         $this->settle = Settlement::settler($settle);
         // A facilitator given whole also verifies online, unless the caller passed its own check.
@@ -115,6 +120,8 @@ final class X402Middleware implements MiddlewareInterface
             return $handler->handle($request);
         }
         $resource = null !== $this->resource ? ($this->resource)($request) : ['url' => (string) $request->getUri()];
+        $extensions = null !== $this->extensions ? ($this->extensions)($request) : [];
+        $extensions = \is_array($extensions) && !array_is_list($extensions) ? $extensions : [];
 
         $header = $request->getHeaderLine(PaymentHeaders::SIGNATURE);
         if ('' === $header) {
@@ -123,7 +130,7 @@ final class X402Middleware implements MiddlewareInterface
                 return $this->paused();
             }
 
-            return $this->required($accepts, $resource, 'PAYMENT-SIGNATURE header is required');
+            return $this->required($accepts, $resource, $extensions, 'PAYMENT-SIGNATURE header is required');
         }
         try {
             $payment = PaymentHeaders::decode($header);
@@ -134,7 +141,7 @@ final class X402Middleware implements MiddlewareInterface
         // The offer the buyer says it took, among ours: never its own copy.
         $req = Settlement::offer($accepts, $payment['accepted'] ?? null, $this->schemes);
         if (null === $req) {
-            return $this->required($accepts, $resource, 'The payment matches none of the accepted offers');
+            return $this->required($accepts, $resource, $extensions, 'The payment matches none of the accepted offers');
         }
         $uri = $request->getUri();
         // What the payment is bound to besides the offer: this method and this path with its query.
@@ -169,7 +176,7 @@ final class X402Middleware implements MiddlewareInterface
             return $this->json(502, ['error' => $reason]);
         }
         if (null !== $reason) {
-            return $this->required($accepts, $resource, $reason);
+            return $this->required($accepts, $resource, $extensions, $reason);
         }
 
         if (null !== $run) {
@@ -197,7 +204,7 @@ final class X402Middleware implements MiddlewareInterface
             $receipt = $sale->settle();
             $this->record($sale, $receipt, null, false);
             if (true !== $receipt['success']) {
-                return $this->failed($accepts, $resource, $receipt);
+                return $this->failed($accepts, $resource, $extensions, $receipt);
             }
 
             return $this->deliverUpfront($request, $handler, $sale, $receipt, $keep);
@@ -231,7 +238,7 @@ final class X402Middleware implements MiddlewareInterface
         $receipt = $sale->settle($status);
         $this->record($sale, $receipt, $keep ? $response : null);
         if (true !== $receipt['success']) {
-            return $this->failed($accepts, $resource, $receipt);
+            return $this->failed($accepts, $resource, $extensions, $receipt);
         }
 
         return $response->withHeader(PaymentHeaders::RESPONSE, PaymentHeaders::encode($receipt));
@@ -342,21 +349,24 @@ final class X402Middleware implements MiddlewareInterface
      * Settle failed: a 402 with the failed SettlementResponse, as
      * transports-v2/http.md asks; 502 when the facilitator was unreachable.
      */
-    private function failed(array $accepts, array $resource, array $receipt): ResponseInterface
+    private function failed(array $accepts, array $resource, array $extensions, array $receipt): ResponseInterface
     {
         $response = match ($receipt['errorReason']) {
             Settlement::UNAVAILABLE => $this->json(502, ['error' => Settlement::UNAVAILABLE]),
             // The ledger refused the transaction's reference, so it was never sent: as a refused intention.
             'reference_unavailable' => $this->json(503, ['error' => 'ledger_unavailable']),
-            default => $this->required($accepts, $resource, $receipt['errorReason']),
+            default => $this->required($accepts, $resource, $extensions, $receipt['errorReason']),
         };
 
         return $response->withHeader(PaymentHeaders::RESPONSE, PaymentHeaders::encode($receipt));
     }
 
-    private function required(array $accepts, array $resource, string $error): ResponseInterface
+    private function required(array $accepts, array $resource, array $extensions, string $error): ResponseInterface
     {
         $body = ['x402Version' => 2, 'error' => $error, 'resource' => $resource, 'accepts' => array_values($accepts)];
+        if ([] !== $extensions) {
+            $body['extensions'] = $extensions;
+        }
 
         return $this->json(402, $body)->withHeader(PaymentHeaders::REQUIRED, PaymentHeaders::encode($body));
     }

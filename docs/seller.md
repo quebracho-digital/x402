@@ -30,6 +30,8 @@ Optional, by name, on both middlewares:
   failed, settle failed with no transaction) is good again. A pending settle
   keeps its claim. `FileClaims::prune($seconds)` clears old claims.
 - `resource:` the 402's `resource` (canonical URL, description, mimeType).
+- `extensions:` the 402's `extensions`, keyed by name: `fn($request): array` on
+  HTTP, `fn(array $params): array` on MCP. See [Discovery](#discovery-bazaar).
 - `extra.paymentFlow = 'upfront'` in an offer settles **before** the handler
   runs. **Use it for any handler with an effect you cannot undo** (create an
   order, call a paid third-party API, issue a credential, publish, start a job):
@@ -47,6 +49,32 @@ Optional, by name, on both middlewares:
   exception behind a reason (verify or settle that threw, facilitator down,
   a ledger that refused a write), for logs only. A listener that throws cannot
   undo a sale. The other events are in [Events and logs](#events-and-logs).
+
+## Discovery (bazaar)
+
+A facilitator's discovery (CDP's Bazaar, `/discovery/resources`) catalogues a
+resource from the `bazaar` extension of its 402: an example call (`info`) and a
+JSON Schema that the example fits (`schema`). `Bazaar` builds both:
+
+```php
+use Quebracho\X402\Bazaar;
+
+$middleware = $seller->http($price, extensions: fn ($request) => Bazaar::http(
+    'POST',
+    input: ['type' => 'object', 'properties' => ['url' => ['type' => 'string']], 'required' => ['url']],
+    example: ['url' => 'https://example.com'],
+    outputType: 'text',
+    outputFormat: 'markdown',
+));
+// MCP: Bazaar::mcp('tool_name', $inputSchema, 'What it does', $exampleArguments)
+```
+
+The schema is draft 2020-12 with nothing external. An example that does not
+fit its schema, or a schema with a `$ref`, falls back to the generic shape (an
+object body, `{}` as its example): a 402 whose `info` breaks its own `schema`
+is rejected by the discovery that reads it. `Bazaar::fits($value, $schema)`
+checks an example before you ship it. Without `extensions:` the 402 carries
+none, as before.
 
 ## Payment ledger
 
