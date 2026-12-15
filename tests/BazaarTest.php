@@ -126,4 +126,48 @@ final class BazaarTest extends TestCase
     {
         self::assertSame($fits, Bazaar::fits($value, $schema));
     }
+
+    /** @return iterable<string, array{array|bool|\stdClass}> */
+    public static function brokenSchemas(): iterable
+    {
+        yield 'allOf is a string' => [['type' => 'object', 'allOf' => 'x']];
+        yield 'anyOf is a string' => [['anyOf' => 'x']];
+        yield 'oneOf is a number' => [['oneOf' => 3]];
+        yield 'not is a string' => [['not' => 'x']];
+        yield 'required holds a list' => [['required' => [['a']]]];
+    }
+
+    /** A seller's schema is configuration: a bad one must not throw out of a paid route (audit, 2026-12-15). */
+    #[DataProvider('brokenSchemas')]
+    public function testABrokenSchemaIsNotAMatchAndNeverThrows(array|bool|\stdClass $schema): void
+    {
+        self::assertFalse(Bazaar::fits(['a' => 1], $schema));
+    }
+
+    public function testBuildingWithABrokenSchemaNeverThrows(): void
+    {
+        $bazaar = Bazaar::http('GET', ['type' => 'object', 'allOf' => 'x'], ['a' => 1]);
+
+        self::assertArrayHasKey('bazaar', $bazaar);
+        self::assertSame(Bazaar::DRAFT, $bazaar['bazaar']['schema']['$schema']);
+    }
+
+    public function testAPatternWithABraceStillMatches(): void
+    {
+        self::assertTrue(Bazaar::fits('a}', ['type' => 'string', 'pattern' => 'a}']));
+        self::assertTrue(Bazaar::fits('x/y', ['type' => 'string', 'pattern' => '^x/y$']));
+        self::assertFalse(Bazaar::fits('b', ['type' => 'string', 'pattern' => 'a}']));
+    }
+
+    public function testAPatternThatIsNotARegexIsNotAMatchAndNeverThrows(): void
+    {
+        self::assertFalse(Bazaar::fits('a', ['type' => 'string', 'pattern' => '(']));
+    }
+
+    public function testAnMcpToolWithNoInputSchemaStillPublishesAnObject(): void
+    {
+        $input = json_decode(json_encode(Bazaar::mcp('ping', [])['bazaar']['info']['input']['inputSchema']), true);
+
+        self::assertSame('object', $input['type']);
+    }
 }

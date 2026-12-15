@@ -161,4 +161,35 @@ final class X402MiddlewareTest extends TestCase
         self::assertFalse($receipt['success']);
         self::assertSame('insufficient_funds', $receipt['errorReason']);
     }
+
+    private function middlewareWithExtensions(\Closure $extensions): X402Middleware
+    {
+        $req = Networks::requirements('eip155:84532', '0.01', '0x000000000000000000000000000000000000dEaD');
+        $f = new Psr17Factory();
+
+        return new X402Middleware([new EvmExact()], fn () => [$req], (new FileClaims($this->claimsDir()))->__invoke(...), $f, $f, Settlement::mock(), extensions: $extensions);
+    }
+
+    public function testExtensionsThatThrowLeaveThe402WithoutThemInsteadOfFailing(): void
+    {
+        $response = $this->middlewareWithExtensions(static fn () => throw new \RuntimeException('seller schema is broken'))
+            ->process(new ServerRequest('POST', 'https://example.test/mcp'), $this->handler());
+
+        self::assertSame(402, $response->getStatusCode());
+        self::assertArrayNotHasKey('extensions', json_decode((string) $response->getBody(), true));
+    }
+
+    public function testAPaidRequestNeverRunsTheExtensions(): void
+    {
+        $calls = 0;
+        $paid = $this->paidRequest();
+        $response = $this->middlewareWithExtensions(function () use (&$calls): array {
+            ++$calls;
+
+            throw new \RuntimeException('must not be needed on a paid request');
+        })->process($paid, $this->handler());
+
+        self::assertSame(200, $response->getStatusCode());
+        self::assertSame(0, $calls);
+    }
 }
