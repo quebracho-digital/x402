@@ -119,8 +119,11 @@ final class Bazaar
         }
         // The tool's schema is part of info, the example only when it fits it.
         $described = self::local($inputSchema) ?? ['type' => 'object'];
+        if (!isset($described['type'])) {
+            $described = ['type' => 'object'] + $described;
+        }
         $example = null !== $example && self::fits($example, $described) ? self::shaped($example, $described) : null;
-        $info = ['type' => 'mcp', 'toolName' => $tool, 'inputSchema' => [] === $described ? new \stdClass() : $described];
+        $info = ['type' => 'mcp', 'toolName' => $tool, 'inputSchema' => $described];
         $properties = [
             'type' => ['type' => 'string', 'const' => 'mcp'],
             'toolName' => ['type' => 'string', 'enum' => [$tool]],
@@ -166,18 +169,34 @@ final class Bazaar
         if (isset($schema['enum']) && \is_array($schema['enum']) && [] === array_filter($schema['enum'], static fn (mixed $e): bool => self::same($value, $e))) {
             return false;
         }
-        foreach ((array) ($schema['allOf'] ?? []) as $part) {
+        $allOf = $schema['allOf'] ?? [];
+        if (!\is_array($allOf)) {
+            return false;
+        }
+        foreach ($allOf as $part) {
             if (!self::fits($value, $part)) {
                 return false;
             }
         }
-        if (isset($schema['anyOf']) && [] === array_filter((array) $schema['anyOf'], static fn (mixed $part): bool => self::fits($value, $part))) {
+        $anyOf = $schema['anyOf'] ?? [];
+        if (!\is_array($anyOf)) {
             return false;
         }
-        if (isset($schema['oneOf']) && 1 !== \count(array_filter((array) $schema['oneOf'], static fn (mixed $part): bool => self::fits($value, $part)))) {
+        if (isset($schema['anyOf']) && [] === array_filter($anyOf, static fn (mixed $part): bool => self::fits($value, $part))) {
             return false;
         }
-        if (isset($schema['not']) && self::fits($value, $schema['not'])) {
+        $oneOf = $schema['oneOf'] ?? [];
+        if (!\is_array($oneOf)) {
+            return false;
+        }
+        if (isset($schema['oneOf']) && 1 !== \count(array_filter($oneOf, static fn (mixed $part): bool => self::fits($value, $part)))) {
+            return false;
+        }
+        if (isset($schema['not']) && (\is_array($schema['not']) || \is_bool($schema['not']))) {
+            if (self::fits($value, $schema['not'])) {
+                return false;
+            }
+        } elseif (isset($schema['not'])) {
             return false;
         }
         if (\is_int($value) || \is_float($value)) {
@@ -299,7 +318,7 @@ final class Bazaar
         return $value;
     }
 
-    /** @param list<mixed> $types */
+    /** @param list<string> $types */
     private static function typed(mixed $value, array $types): bool
     {
         foreach ($types as $type) {
@@ -341,7 +360,19 @@ final class Bazaar
             return false;
         }
 
-        return !isset($schema['pattern']) || 1 === @preg_match('{'.$schema['pattern'].'}u', $value);
+        if (!isset($schema['pattern'])) {
+            return true;
+        }
+        $pattern = $schema['pattern'];
+        if (!\is_string($pattern)) {
+            return false;
+        }
+        // Use # as delimiter, escape any # in the pattern
+        $delimited = '#'.str_replace('#', '\\#', $pattern).'#u';
+        $result = @preg_match($delimited, $value);
+
+        // Invalid regex returns false (warning suppressed), treat as 'does not match'
+        return false !== $result && 1 === $result;
     }
 
     /** @param list<mixed> $value */
@@ -371,6 +402,10 @@ final class Bazaar
     private static function members(array $value, array $schema): bool
     {
         foreach ((array) ($schema['required'] ?? []) as $name) {
+            // Skip required entries that are not valid property names (string or int)
+            if (!\is_string($name) && !\is_int($name)) {
+                continue;
+            }
             if (!\array_key_exists($name, $value)) {
                 return false;
             }

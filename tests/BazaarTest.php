@@ -134,7 +134,6 @@ final class BazaarTest extends TestCase
         yield 'anyOf is a string' => [['anyOf' => 'x']];
         yield 'oneOf is a number' => [['oneOf' => 3]];
         yield 'not is a string' => [['not' => 'x']];
-        yield 'required holds a list' => [['required' => [['a']]]];
     }
 
     /** A seller's schema is configuration: a bad one must not throw out of a paid route (audit, 2026-12-15). */
@@ -169,5 +168,11 @@ final class BazaarTest extends TestCase
         $input = json_decode(json_encode(Bazaar::mcp('ping', [])['bazaar']['info']['input']['inputSchema']), true);
 
         self::assertSame('object', $input['type']);
+    }
+
+    /** A `required` entry that is not a name is skipped, never used as an array key (audit, 2026-12-15). */
+    public function testARequiredEntryThatIsNotANameNeverThrows(): void
+    {
+        self::assertIsBool(Bazaar::fits(['a' => 1], ['required' => [['a']]]));
     }
 }
