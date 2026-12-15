@@ -367,9 +367,12 @@ final class Bazaar
         if (!\is_string($pattern)) {
             return false;
         }
-        // Use # as delimiter, escape any # in the pattern
-        $delimited = '#'.str_replace('#', '\\#', $pattern).'#u';
-        $result = @preg_match($delimited, $value);
+        // A control character as the delimiter: a seller's pattern, which is written for ECMA-262 and has none, can hold
+        // any printable one, `\#` and `}` included. A pattern that does hold it is not valid JSON Schema text either.
+        if (str_contains($pattern, "\x01")) {
+            return false;
+        }
+        $result = @preg_match("\x01".$pattern."\x01u", $value);
 
         // Invalid regex returns false (warning suppressed), treat as 'does not match'
         return false !== $result && 1 === $result;

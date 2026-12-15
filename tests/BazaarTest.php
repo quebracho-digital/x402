@@ -158,6 +158,14 @@ final class BazaarTest extends TestCase
         self::assertFalse(Bazaar::fits('b', ['type' => 'string', 'pattern' => 'a}']));
     }
 
+    public function testAPatternWithAnEscapedHashStillMatches(): void
+    {
+        self::assertTrue(Bazaar::fits('a#b', ['type' => 'string', 'pattern' => 'a\\#b']));
+        self::assertTrue(Bazaar::fits('a#b', ['type' => 'string', 'pattern' => 'a#b']));
+        self::assertTrue(Bazaar::fits('abc', ['type' => 'string', 'pattern' => '^[^#]+$']));
+        self::assertFalse(Bazaar::fits('a', ['type' => 'string', 'pattern' => "a\x01"]));
+    }
+
     public function testAPatternThatIsNotARegexIsNotAMatchAndNeverThrows(): void
     {
         self::assertFalse(Bazaar::fits('a', ['type' => 'string', 'pattern' => '(']));
