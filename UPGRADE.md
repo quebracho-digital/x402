@@ -10,7 +10,7 @@
   402 is the same as before.
 - **The closure runs only for a 402.** It is called when a 402 is built (no payment, an offer that matches none,
   a refused or failed payment), never on a paid request, and once per 402. If it throws, or returns anything but
-  a map keyed by name, the 402 goes out without extensions: a broken closure never turns a sale into a 500. A
+  a map keyed by name that JSON can encode, the 402 goes out without extensions: a broken closure never turns a sale into a 500. A
   409, 502 or 503 carries no extensions, as before.
 - **A seller's schema never throws.** `Bazaar::fits()` treats a malformed schema (`allOf`, `anyOf` or `oneOf`
   that is not a list, a `not` that is not a schema, a `pattern` that is not a regex) as "does not match", so the

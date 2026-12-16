@@ -480,8 +480,13 @@ final class X402McpMiddleware implements MiddlewareInterface
         }
         try {
             $extensions = ($this->extensions)($params);
+            if (!\is_array($extensions) || array_is_list($extensions)) {
+                return [];
+            }
+            // Encoded here, inside the catch: what cannot be JSON would otherwise fail the 402 itself.
+            json_encode($extensions, \JSON_THROW_ON_ERROR);
 
-            return \is_array($extensions) && !array_is_list($extensions) ? $extensions : [];
+            return $extensions;
         } catch (\Throwable) {
             // Leave extensions out on failure
             return [];

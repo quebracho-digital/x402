@@ -179,6 +179,16 @@ final class X402MiddlewareTest extends TestCase
         self::assertArrayNotHasKey('extensions', json_decode((string) $response->getBody(), true));
     }
 
+    /** Extensions that cannot be JSON leave the 402 without them, never a 500 (x402 review, 2026-12-16). */
+    public function testExtensionsThatAreNotJsonLeaveThe402WithoutThem(): void
+    {
+        $response = $this->middlewareWithExtensions(static fn (): array => ['bazaar' => ['info' => \NAN]])
+            ->process(new ServerRequest('POST', 'https://example.test/mcp'), $this->handler());
+
+        self::assertSame(402, $response->getStatusCode());
+        self::assertArrayNotHasKey('extensions', json_decode((string) $response->getBody(), true));
+    }
+
     public function testAPaidRequestNeverRunsTheExtensions(): void
     {
         $calls = 0;
