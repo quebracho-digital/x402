@@ -347,7 +347,7 @@ final class X402Middleware implements MiddlewareInterface
      * Settle failed: a 402 with the failed SettlementResponse, as
      * transports-v2/http.md asks; 502 when the facilitator was unreachable.
      */
-    private function failed(array $accepts, array $resource, array $receipt, ?ServerRequestInterface $request = null): ResponseInterface
+    private function failed(array $accepts, array $resource, array $receipt, ServerRequestInterface $request): ResponseInterface
     {
         $response = match ($receipt['errorReason']) {
             Settlement::UNAVAILABLE => $this->json(502, ['error' => Settlement::UNAVAILABLE]),
@@ -359,7 +359,7 @@ final class X402Middleware implements MiddlewareInterface
         return $response->withHeader(PaymentHeaders::RESPONSE, PaymentHeaders::encode($receipt));
     }
 
-    private function required(array $accepts, array $resource, string $error, ?ServerRequestInterface $request = null): ResponseInterface
+    private function required(array $accepts, array $resource, string $error, ServerRequestInterface $request): ResponseInterface
     {
         $extensions = $this->buildExtensions($request);
         $body = ['x402Version' => 2, 'error' => $error, 'resource' => $resource, 'accepts' => array_values($accepts)];
@@ -373,9 +373,9 @@ final class X402Middleware implements MiddlewareInterface
     /**
      * Builds extensions for a 402 response, evaluating the closure lazily and catching any exceptions.
      */
-    private function buildExtensions(?ServerRequestInterface $request): array
+    private function buildExtensions(ServerRequestInterface $request): array
     {
-        if (null === $this->extensions || null === $request) {
+        if (null === $this->extensions) {
             return [];
         }
         try {
