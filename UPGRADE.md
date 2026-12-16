@@ -1,12 +1,21 @@
 # Upgrading
 
-## Next release (after 0.7.2)
+## From 0.7.2 to 0.8.0
 
+- **`ext-mbstring` is required.** `Bazaar` measures strings with `mb_strlen`; most PHP builds have it already.
 - **The 402 can carry extensions, `bazaar` first.** `X402Middleware`, `X402McpMiddleware` and `Seller::http()` /
   `Seller::mcp()` take an optional `extensions:` closure, last among their parameters, so existing calls do not
   change. `Bazaar::http()` and `Bazaar::mcp()` build the `bazaar` extension (an example call and the JSON Schema
   it fits) for a facilitator's discovery; see [docs/seller.md](docs/seller.md#discovery-bazaar). Without it the
   402 is the same as before.
+- **The closure runs only for a 402.** It is called when a 402 is built (no payment, an offer that matches none,
+  a refused or failed payment), never on a paid request, and once per 402. If it throws, or returns anything but
+  a map keyed by name, the 402 goes out without extensions: a broken closure never turns a sale into a 500. A
+  409, 502 or 503 carries no extensions, as before.
+- **A seller's schema never throws.** `Bazaar::fits()` treats a malformed schema (`allOf`, `anyOf` or `oneOf`
+  that is not a list, a `not` that is not a schema, a `pattern` that is not a regex) as "does not match", so the
+  example falls back to the generic shape. A `pattern` may hold any character, `}` and `#` included. An MCP tool
+  with no input schema publishes `{"type": "object"}`.
 
 ## From 0.6.0 to 0.7.1
 

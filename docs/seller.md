@@ -73,8 +73,12 @@ The schema is draft 2020-12 with nothing external. An example that does not
 fit its schema, or a schema with a `$ref`, falls back to the generic shape (an
 object body, `{}` as its example): a 402 whose `info` breaks its own `schema`
 is rejected by the discovery that reads it. `Bazaar::fits($value, $schema)`
-checks an example before you ship it. Without `extensions:` the 402 carries
-none, as before.
+checks an example before you ship it; a malformed schema is "does not match",
+never an exception. Without `extensions:` the 402 carries none, as before.
+
+The closure runs only when a 402 is built, once per 402, never on a paid
+request. If it throws, or returns anything but a map keyed by extension name,
+the 402 goes out without extensions instead of failing the request.
 
 ## Payment ledger
 

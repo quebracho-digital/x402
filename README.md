@@ -22,6 +22,8 @@ PSR-15 middleware for sellers and a PSR-18 client for buyers. No framework. MIT.
 - **Safe by default:** OFAC screening is on, a replayed payment never runs your
   handler, a ledger state authorizes only the offer it paid for, and mock mode
   exists only by name.
+- **Discovery:** the 402 can carry the `bazaar` extension (`Bazaar::http()`,
+  `Bazaar::mcp()`), so a facilitator's catalogue lists what you sell.
 - **Chains:** EVM (EIP-3009), Solana; NEAR, Casper and Concordium are experimental.
 
 ## Install
@@ -30,7 +32,7 @@ PSR-15 middleware for sellers and a PSR-18 client for buyers. No framework. MIT.
 composer require quebracho/x402
 ```
 
-Needs PHP 8.3+, `ext-gmp`, `ext-sodium`, any PSR-7/17 implementation (e.g.
+Needs PHP 8.3+, `ext-gmp`, `ext-mbstring`, `ext-sodium`, any PSR-7/17 implementation (e.g.
 `nyholm/psr7`) and, for buying, any PSR-18 client.
 
 Upgrading: read [UPGRADE.md](UPGRADE.md) (from 0.3, OFAC screening is on by default).
@@ -79,7 +81,8 @@ flowchart TD
 
 Everything else about selling is in [docs/seller.md](docs/seller.md): the
 optional hooks, the payment ledger and its reconciler, events and logs,
-facilitators (generic, Circle, your own chain), MCP and job mode.
+facilitators (generic, Circle, your own chain), discovery (`bazaar`), MCP and
+job mode.
 
 ## Buy
 
@@ -99,7 +102,7 @@ allowlist of sellers and timeouts: [docs/buyer.md](docs/buyer.md).
 
 | Guide | What is in it |
 |---|---|
-| [docs/seller.md](docs/seller.md) | hooks, payment ledger, events and logs, facilitators, MCP, job mode |
+| [docs/seller.md](docs/seller.md) | hooks, payment ledger, events and logs, facilitators, discovery (`bazaar`), MCP, job mode |
 | [docs/a2a.md](docs/a2a.md) | A2A 0.3 and 1.0: the agent card, a paid skill, paying a task in band |
 | [docs/buyer.md](docs/buyer.md) | budget, seller allowlist, timeouts |
 | [docs/networks.md](docs/networks.md) | built-in networks, adding an EVM chain |
